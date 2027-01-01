@@ -43,11 +43,23 @@ input, textarea { width: 100%; background: var(--panel); border: 1px solid var(-
 .head { display: flex; justify-content: space-between; gap: 12px; align-items: start; }
 .head h2, .msg, article p { overflow-wrap: anywhere; }
 .thread { display: grid; gap: 8px; }
-.msg { max-width: 84%; padding: 9px 12px; border-radius: 14px; white-space: pre-wrap; justify-self: end; background: var(--panel); }
-.msg.staff { justify-self: start; background: none; border: 1px solid var(--heat); }
+.msg { max-width: 84%; padding: 9px 12px; border-radius: 14px; white-space: pre-wrap; justify-self: start; background: var(--panel); }
+.msg.own { justify-self: end; }
+.msg.staff { background: none; border: 1px solid var(--heat); }
 .msg small { display: block; color: var(--muted); font-size: 12px; }
 .composer { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: end; }
 .composer .primary { width: auto; }
+
+.msg img, .msg video, article img, article video { display: block; max-width: 100%; max-height: 320px; border-radius: 10px; }
+.msg audio, article audio { display: block; width: 240px; max-width: 100%; }
+.msg .photo, article .photo { display: block; padding: 0; margin: 4px 0; }
+.msg .file, article .file { display: block; padding: 8px 0; text-align: left; text-decoration: underline; }
+dialog { width: 100vw; height: 100dvh; max-width: none; max-height: none; border: 0; padding: 0; background: #000; }
+dialog img { width: 100%; height: 100%; object-fit: contain; }
+
+.switch { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 12px; background: var(--panel); }
+.switch button { min-height: 40px; border-radius: 9px; color: var(--muted); }
+.switch [aria-pressed=true] { background: var(--bg); color: var(--text); font-weight: 700; }
 
 article { display: grid; gap: 6px; padding: 14px 0; border-top: 1px solid var(--line); }
 article p { white-space: pre-wrap; }

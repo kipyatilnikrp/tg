@@ -15,18 +15,19 @@ const calls = [];
 let nextId = 1000;
 
 const telegram = createServer(async (req, res) => {
+  if (req.url.startsWith('/file/')) return res.end('0123456789');
   let raw = '';
   for await (const chunk of req) raw += chunk;
   const call = { method: req.url.split('/').pop(), ...JSON.parse(raw), message_id: ++nextId };
   calls.push(call);
   res.setHeader('content-type', 'application/json');
-  res.end(JSON.stringify({ ok: true, result: { message_id: call.message_id } }));
+  res.end(JSON.stringify({ ok: true, result: { message_id: call.message_id, file_path: 'photos/1.jpg' } }));
 });
 await new Promise((r) => telegram.listen(8798, '127.0.0.1', r));
 
 execSync(`npx wrangler d1 migrations apply DB --local --persist-to "${state}"`, { stdio: 'pipe', env: { ...process.env, CI: '1' } });
 const dev = spawn('node', ['node_modules/wrangler/bin/wrangler.js', 'dev', '--port', PORT, '--persist-to', state,
-  '--var', `BOT_TOKEN:${TOKEN}`, '--var', `STAFF_CHAT_ID:${STAFF}`, '--var', 'TG_API:http://127.0.0.1:8798'],
+  '--var', `BOT_TOKEN:${TOKEN}`, '--var', `STAFF_CHAT_ID:${STAFF}`, '--var', 'ADMINS:77, @Boss', '--var', 'TG_API:http://127.0.0.1:8798'],
 { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, CI: '1' } });
 let log = '';
 dev.stdout.on('data', (d) => { log += d; });
@@ -37,8 +38,8 @@ const secret = createHash('sha256').update(`webhook:${TOKEN}`).digest('hex');
 const hook = (update, s = secret) => fetch(`${base}/webhook`, {
   method: 'POST', headers: { 'x-telegram-bot-api-secret-token': s }, body: JSON.stringify(update),
 });
-function initData(id, authDate = Math.floor(Date.now() / 1000)) {
-  const p = new URLSearchParams({ auth_date: authDate, user: JSON.stringify({ id, first_name: 'Игрок' }) });
+function initData(id, authDate = Math.floor(Date.now() / 1000), username) {
+  const p = new URLSearchParams({ auth_date: authDate, user: JSON.stringify({ id, first_name: 'Игрок', username }) });
   const check = [...p].map(([k, v]) => `${k}=${v}`).sort().join('\n');
   p.set('hash', createHmac('sha256', createHmac('sha256', 'WebAppData').update(TOKEN).digest()).update(check).digest('hex'));
   return p.toString();
@@ -86,8 +87,76 @@ try {
   assert.equal((await api(one, `/tickets/${id}/messages`, { text: 'Спасибо' })).data.status, 'open');
   assert.match(last(STAFF).text, /Спасибо/);
   await press(1, `reply:${id}`);
-  await say(1, undefined, { photo: [{}], caption: 'скрин' });
+  await say(1, undefined, { photo: [{ file_id: 's' }, { file_id: 'big', file_size: 10 }], caption: 'скрин' });
   assert.equal(last(STAFF).method, 'copyMessage');
+
+  // Вложение открывается по подписанной ссылке
+  const shot = (await api(one, `/tickets/${id}`)).data.messages.at(-1);
+  assert.equal(shot.file.type, 'image');
+  assert.equal(shot.text, 'скрин');
+  const img = await fetch(shot.file.url);
+  assert.equal(img.headers.get('content-type'), 'image/jpeg');
+  assert.equal(await img.text(), '0123456789');
+  const part = await fetch(shot.file.url, { headers: { range: 'bytes=2-4' } });
+  assert.deepEqual([part.status, await part.text()], [206, '234']);
+  assert.equal((await fetch(shot.file.url.replace(/s=./, 's=z'))).status, 403);
+  assert.equal((await fetch(shot.file.url.replace(/messages\/\d+/, 'messages/1'))).status, 403);
+  await press(1, `reply:${id}`);
+  await say(1, undefined, { document: { file_id: 'd', file_name: 'x.html', mime_type: 'text/html' } });
+  const doc = (await api(one, `/tickets/${id}`)).data.messages.at(-1).file;
+  const html = await fetch(doc.url);
+  assert.equal(html.headers.get('content-type'), 'application/octet-stream');
+  assert.match(html.headers.get('content-disposition'), /^attachment/);
+  await html.text();
+
+  // Альбом целиком попадает в один тикет
+  const before = (await api(one, `/tickets/${id}`)).data.messages.length;
+  await press(1, `reply:${id}`);
+  for (const file_id of ['a', 'b', 'c']) await say(1, undefined, { photo: [{ file_id }], media_group_id: 'g1' });
+  assert.equal((await api(one, `/tickets/${id}`)).data.messages.length, before + 3);
+
+  // Админы: по ID и по юзернейму без учёта регистра, остальным закрыто
+  const boss = initData(88, undefined, 'bOSS');
+  assert.equal((await api(boss, '/me')).data.admin, true);
+  assert.equal((await api(initData(77), '/me')).data.admin, true);
+  assert.equal((await api(one, '/me')).data.admin, false);
+  for (const path of ['/admin/tickets', `/admin/tickets/${id}`]) assert.equal((await api(one, path)).status, 403);
+  for (const path of ['/admin/news', '/admin/news/1/delete', `/admin/tickets/${id}/messages`]) {
+    assert.equal((await api(one, path, { title: 'x', text: 'x' })).status, 403);
+  }
+  assert.equal((await api(boss, '/admin/tickets')).data.length, 1);
+
+  // Ответ админа из приложения: игроку в чат и в группу; имя сотрудника игрок не видит
+  const byApp = (await api(boss, `/admin/tickets/${id}/messages`, { text: 'Из приложения' })).data;
+  assert.match(byApp.messages.at(-1).author, /bOSS/);
+  assert.match(last(1).text, /Из приложения/);
+  assert.match(last(STAFF).text, /Из приложения/);
+  assert.equal('author' in (await api(one, `/tickets/${id}`)).data.messages.at(-1), false);
+
+  // Уведомление админу в личку и ответ на него
+  await api(one, `/tickets/${id}/messages`, { text: 'Ещё вопрос' });
+  assert.match(last(77).text, /Ещё вопрос/);
+  await say(77, 'Из лички', { reply_to_message: { message_id: last(77).message_id } });
+  await press(77, `sreply:${id}`);
+  await say(77, 'По кнопке');
+  assert.deepEqual((await api(one, `/tickets/${id}`)).data.messages.slice(-2).map((m) => [m.staff, m.text]), [[1, 'Из лички'], [1, 'По кнопке']]);
+
+  // Новости: из чата с фото, из приложения, удаление; игрок публиковать не может
+  await say(77, '/news');
+  await say(77, 'Обновление');
+  await say(77, undefined, { photo: [{ file_id: 'n' }], caption: 'Текст' });
+  await say(1, '/news');
+  await say(1, 'Взлом');
+  await press(1, 'news');
+  await say(1, 'Взлом');
+  let feed = (await api('', '/news')).data;
+  assert.deepEqual(feed.map((n) => [n.title, n.text, n.file.type]), [['Обновление', 'Текст', 'image']]);
+  feed = (await api(boss, '/admin/news', { title: 'Вторая', text: 'Ещё' })).data;
+  assert.equal(feed.length, 2);
+  assert.equal((await api(boss, `/admin/news/${feed[0].id}/delete`, {})).data.length, 1);
+  await press(1, `ndel:${feed[1].id}`);
+  assert.equal((await api('', '/news')).data.length, 1);
+  await api(one, `/tickets/${id}/messages`, { text: 'ок' });
 
   // Чужой тикет недоступен ни там, ни там
   assert.equal((await api(initData(2), `/tickets/${id}`)).status, 404);

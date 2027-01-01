@@ -6,6 +6,9 @@ const STATUS = { open: 'Ждёт ответа', answered: 'Есть ответ',
 let screen = 0; // растёт при каждом переходе: ответы от прошлых экранов отбрасываем
 let timer;
 let toastTimer;
+let goBack = home;
+let admin = false;
+let showAll = true; // админ: тикеты всех игроков или только свои
 
 // Тексты игроков попадают на страницу только через textContent
 function el(tag, props = {}, ...children) {
@@ -22,13 +25,14 @@ function toast(text) {
 }
 
 async function api(path, body) {
-  if (!app?.initData) throw new Error('Откройте приложение через бота в Telegram, чтобы работать с тикетами.');
+  const open = path === '/news'; // новости видны и без Telegram
+  if (!app?.initData && !open) throw new Error('Откройте приложение через бота в Telegram, чтобы работать с тикетами.');
   if (!window.API_URL) throw new Error('Сервер поддержки ещё не подключён.');
   let res;
   try {
     res = await fetch(`${window.API_URL}/api${path}`, {
       method: body ? 'POST' : 'GET',
-      headers: { authorization: `tma ${app.initData}`, ...(body && { 'content-type': 'application/json' }) },
+      headers: { ...(!open && { authorization: `tma ${app.initData}` }), ...(body && { 'content-type': 'application/json' }) },
       body: body && JSON.stringify(body),
     });
   } catch {
@@ -48,6 +52,7 @@ function open(tab, back, ...nodes) {
     if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
   }
+  goBack = back || home;
   if (back) app?.BackButton?.show();
   else app?.BackButton?.hide();
   return screen;
@@ -55,7 +60,33 @@ function open(tab, back, ...nodes) {
 
 const date = (sec) => new Date(sec * 1000).toLocaleString('ru', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 // Вне Telegram системной кнопки «Назад» нет
-const backLink = () => (app?.initData ? null : el('button', { className: 'plain', textContent: '← На главную', onclick: home }));
+const backLink = () => (app?.initData ? null : el('button', { className: 'plain', textContent: '← Назад', onclick: () => goBack() }));
+
+const confirmDo = (question, action) => {
+  const go = (ok) => ok && action();
+  if (app?.isVersionAtLeast?.('6.2')) app.showConfirm(question, go);
+  else go(confirm(question));
+};
+
+function attachment(file) {
+  if (file.type === 'big') return el('p', { className: 'muted', textContent: '📎 Файл больше 20 МБ, он доступен только в чате с ботом' });
+  if (file.type === 'image') {
+    const img = el('img', { src: file.url, alt: 'Вложение', loading: 'lazy' });
+    return el('button', { className: 'photo', onclick: () => lightbox(file.url) }, img);
+  }
+  if (file.type === 'video') return el('video', { src: file.url, controls: true, playsInline: true, preload: 'metadata' });
+  if (file.type === 'audio') return el('audio', { src: file.url, controls: true, preload: 'metadata' });
+  return el('button', {
+    className: 'file', textContent: `📎 ${file.name}`,
+    onclick: () => (app?.initData ? app.openLink(file.url) : window.open(file.url, '_blank', 'noopener')),
+  });
+}
+
+function lightbox(url) {
+  const dialog = el('dialog', { onclick: () => dialog.close(), onclose: () => dialog.remove() }, el('img', { src: url, alt: 'Вложение' }));
+  document.body.append(dialog);
+  dialog.showModal();
+}
 
 async function home() {
   const hero = el('section', { className: 'hero' });
@@ -66,16 +97,25 @@ async function home() {
     el('button', { className: 'primary', textContent: 'Создать тикет', onclick: createScreen }),
   );
   const list = el('div', {}, el('p', { className: 'muted', textContent: 'Загружаем…' }));
-  const current = open('home', false, hero, el('h2', { textContent: 'Мои тикеты' }), list);
+  const all = admin && showAll;
+  const mode = (label, value) => {
+    const b = el('button', { textContent: label, onclick: () => { showAll = value; home(); } });
+    b.setAttribute('aria-pressed', String(showAll === value));
+    return b;
+  };
+  const heading = admin
+    ? el('div', { className: 'switch' }, mode('Тикеты игроков', true), mode('Мои тикеты', false))
+    : el('h2', { textContent: 'Мои тикеты' });
+  const current = open('home', null, hero, heading, list);
   try {
-    const tickets = await api('/tickets');
+    const tickets = await api(all ? '/admin/tickets' : '/tickets');
     if (current !== screen) return;
     list.replaceChildren(...(tickets.length ? tickets.map((t) =>
-      el('button', { className: 'ticket', onclick: () => ticketScreen(t.id) },
+      el('button', { className: 'ticket', onclick: () => ticketScreen(t.id, null, all) },
         el('b', { textContent: t.subject }),
         el('span', { className: `status ${t.status}`, textContent: STATUS[t.status] }),
-        el('small', { textContent: `#${t.id} · ${date(t.updated_at)}` })))
-      : [el('p', { className: 'muted', textContent: 'Пока пусто. Созданные тикеты появятся здесь.' })]));
+        el('small', { textContent: `#${t.id} · ${date(t.updated_at)}${all ? ` · ${t.user_name}` : ''}` })))
+      : [el('p', { className: 'muted', textContent: all ? 'Игроки пока не создавали тикетов.' : 'Пока пусто. Созданные тикеты появятся здесь.' })]));
   } catch (e) {
     if (current === screen) list.replaceChildren(el('p', { className: 'muted', textContent: e.message }));
   }
@@ -98,19 +138,22 @@ function createScreen() {
     }
     submit.disabled = false;
   };
-  open('home', true, backLink() ?? '', el('h1', { textContent: 'Новый тикет' }), form);
+  open('home', home, backLink() ?? '', el('h1', { textContent: 'Новый тикет' }), form);
 }
 
-async function ticketScreen(id, ready) {
+// asStaff: админ отвечает от имени поддержки
+async function ticketScreen(id, ready, asStaff = false) {
+  const path = `${asStaff ? '/admin' : ''}/tickets/${id}`;
+  const player = asStaff ? el('p', { className: 'muted' }) : '';
   const title = el('h2');
   const status = el('span');
   const thread = el('div', { className: 'thread' }, el('p', { className: 'muted', textContent: 'Загружаем…' }));
-  const text = el('textarea', { rows: 2, maxLength: 2000, required: true, placeholder: 'Сообщение' });
+  const text = el('textarea', { rows: 2, maxLength: 2000, required: true, placeholder: asStaff ? 'Ответ игроку' : 'Сообщение' });
   text.setAttribute('aria-label', 'Сообщение');
   const submit = el('button', { className: 'primary', textContent: 'Отправить' });
   const form = el('form', { className: 'composer', hidden: true }, text, submit);
   const close = el('button', { className: 'plain', textContent: 'Закрыть тикет', hidden: true });
-  const current = open('home', true, backLink() ?? '', el('div', { className: 'head' }, title, status), thread, form, close);
+  const current = open('home', home, backLink() ?? '', el('div', { className: 'head' }, title, status), player, thread, form, close);
   let shown = '';
 
   const render = (t) => {
@@ -122,9 +165,16 @@ async function ticketScreen(id, ready) {
     title.textContent = `#${t.id} ${t.subject}`;
     status.className = `status ${t.status}`;
     status.textContent = STATUS[t.status];
-    thread.replaceChildren(...t.messages.map((m) =>
-      el('div', { className: m.staff ? 'msg staff' : 'msg' },
-        el('small', { textContent: `${m.staff ? 'Поддержка' : 'Вы'} · ${date(m.created_at)}` }), m.text)));
+    if (asStaff) player.textContent = `Игрок: ${t.user_name} · id ${t.user_id}`;
+    const who = (m) => {
+      if (asStaff) return m.staff ? m.author || 'Поддержка' : 'Игрок';
+      return m.staff ? 'Поддержка' : 'Вы';
+    };
+    // Добавляем только новые сообщения, чтобы не перезагружать вложения и не прерывать видео
+    if (!more) thread.replaceChildren();
+    thread.append(...t.messages.slice(thread.children.length).map((m) =>
+      el('div', { className: `msg${m.staff ? ' staff' : ''}${Boolean(m.staff) === asStaff ? ' own' : ''}` },
+        el('small', { textContent: `${who(m)} · ${date(m.created_at)}` }), m.file ? attachment(m.file) : '', m.text)));
     const closed = t.status === 'closed';
     form.hidden = close.hidden = closed;
     form.style.display = closed ? 'none' : '';
@@ -138,44 +188,69 @@ async function ticketScreen(id, ready) {
   form.style.display = 'none';
   form.onsubmit = async (e) => {
     e.preventDefault();
-    if (await run(submit, () => api(`/tickets/${id}/messages`, { text: text.value }))) text.value = '';
+    if (await run(submit, () => api(`${path}/messages`, { text: text.value }))) text.value = '';
   };
   close.onclick = () => {
-    const go = (ok) => ok && run(close, () => api(`/tickets/${id}/close`, {}));
-    if (app?.isVersionAtLeast?.('6.2')) app.showConfirm('Закрыть тикет? Писать в него больше не получится.', go);
-    else go(confirm('Закрыть тикет?'));
+    confirmDo('Закрыть тикет? Писать в него больше не получится.', () => run(close, () => api(`${path}/close`, {})));
   };
 
   try {
-    render(ready ?? await api(`/tickets/${id}`));
+    render(ready ?? await api(path));
   } catch (e) {
     if (current === screen) thread.replaceChildren(el('p', { className: 'muted', textContent: e.message }));
     return;
   }
   if (current !== screen) return;
   timer = setInterval(() => {
-    if (!document.hidden) api(`/tickets/${id}`).then(render).catch(() => {});
+    if (!document.hidden) api(path).then(render).catch(() => {});
   }, 5000);
 }
 
 async function news() {
   const list = el('div', {}, el('p', { className: 'muted', textContent: 'Загружаем…' }));
-  const current = open('news', false, el('h1', { textContent: 'Новости' }), list);
-  let nodes;
+  const add = admin ? el('button', { className: 'primary', textContent: 'Добавить новость', onclick: newsForm }) : '';
+  const current = open('news', null, el('h1', { textContent: 'Новости' }), add, list);
+  const render = (items) => {
+    if (current !== screen) return;
+    list.replaceChildren(...(items.length ? items.map((n) => el('article', {},
+      el('small', { className: 'muted', textContent: date(n.created_at) }),
+      el('h2', { textContent: n.title }),
+      n.file ? attachment(n.file) : '',
+      el('p', { textContent: n.text }),
+      admin ? el('button', { className: 'plain', textContent: 'Удалить', onclick: () => remove(n) }) : ''))
+      : [el('p', { className: 'muted', textContent: 'Новостей пока нет.' })]));
+  };
+  const remove = (n) => confirmDo(`Удалить новость «${n.title}»?`, async () => {
+    try { render(await api(`/admin/news/${n.id}/delete`, {})); } catch (e) { toast(e.message); }
+  });
   try {
-    const res = await fetch('news.json', { cache: 'no-cache' });
-    if (!res.ok) throw new Error();
-    const items = await res.json();
-    nodes = items.map((n) => el('article', {},
-      el('small', { className: 'muted', textContent: n.date }), el('h2', { textContent: n.title }), el('p', { textContent: n.text })));
-    if (!nodes.length) nodes = [el('p', { className: 'muted', textContent: 'Новостей пока нет.' })];
-  } catch {
-    nodes = [el('p', { className: 'muted', textContent: 'Не удалось загрузить новости.' })];
+    render(await api('/news'));
+  } catch (e) {
+    if (current === screen) list.replaceChildren(el('p', { className: 'muted', textContent: e.message }));
   }
-  if (current === screen) list.replaceChildren(...nodes);
 }
 
-const empty = (tab) => open(tab, false, el('p', { className: 'muted', textContent: 'Здесь пока пусто.' }));
+function newsForm() {
+  const title = el('input', { maxLength: 100, required: true });
+  const text = el('textarea', { maxLength: 3500, required: true, rows: 8 });
+  const submit = el('button', { className: 'primary', textContent: 'Опубликовать' });
+  const form = el('form', {}, el('label', {}, 'Заголовок', title), el('label', {}, 'Текст', text), submit,
+    el('p', { className: 'muted', textContent: 'Новость с фото или видео можно опубликовать в чате с ботом командой /news.' }));
+  const current = open('news', news, backLink() ?? '', el('h1', { textContent: 'Новая новость' }), form);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    submit.disabled = true;
+    try {
+      await api('/admin/news', { title: title.value, text: text.value });
+      if (current === screen) news();
+    } catch (err) {
+      toast(err.message);
+    }
+    submit.disabled = false;
+  };
+}
+
+const empty = (tab) => open(tab, null, el('p', { className: 'muted', textContent: 'Здесь пока пусто.' }));
 
 document.getElementById('tabs').onclick = (e) => {
   const tab = e.target.closest('button')?.dataset.tab;
@@ -184,7 +259,15 @@ document.getElementById('tabs').onclick = (e) => {
   else if (tab) empty(tab);
 };
 
+async function start() {
+  const current = screen;
+  if (app?.initData && window.API_URL) {
+    try { ({ admin } = await api('/me')); } catch { /* ошибку покажет сам экран */ }
+  }
+  if (current === screen) home(); // пока ждали, могли открыть другую вкладку
+}
+
 app?.ready();
 app?.expand();
-app?.BackButton?.onClick(home);
-home();
+app?.BackButton?.onClick(() => goBack());
+start();

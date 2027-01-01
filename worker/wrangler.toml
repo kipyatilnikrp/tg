@@ -7,6 +7,7 @@ workers_dev = true
 TG_API = "https://api.telegram.org"
 WEBAPP_URL = "https://kipyatilnikrp.github.io/tg/"
 STAFF_CHAT_ID = ""
+ADMINS = ""
 
 [[d1_databases]]
 binding = "DB"

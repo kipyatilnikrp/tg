@@ -6,6 +6,8 @@ async function hmac(key, text) {
   return crypto.subtle.sign('HMAC', k, enc.encode(text));
 }
 
+export const hmacHex = async (key, text) => hex(await hmac(enc.encode(key), text));
+
 export function safeEqual(a, b) {
   if (a.length !== b.length) return false;
   let diff = 0;

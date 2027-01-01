@@ -24,6 +24,7 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
       STAFF_CHAT_ID: ${{ vars.STAFF_CHAT_ID }}
+      ADMINS: ${{ secrets.ADMINS }}
       WEBAPP_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
     steps:
       - uses: actions/checkout@v4
@@ -56,7 +57,7 @@ jobs:
           [ -n "$DB_ID" ] || { echo "::error::База tg-tickets не найдена"; exit 1; }
           sed -i "s/00000000-0000-0000-0000-000000000000/$DB_ID/" wrangler.toml
           npx wrangler d1 migrations apply DB --remote
-          npx wrangler deploy --var "WEBAPP_URL:$WEBAPP_URL" --var "STAFF_CHAT_ID:$STAFF_CHAT_ID" | tee /tmp/deploy.log
+          npx wrangler deploy --var "WEBAPP_URL:$WEBAPP_URL" --var "STAFF_CHAT_ID:$STAFF_CHAT_ID" --var "ADMINS:$ADMINS" | tee /tmp/deploy.log
           printf '%s' "$BOT_TOKEN" | npx wrangler secret put BOT_TOKEN
           API_URL=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' /tmp/deploy.log | head -1)
           echo "window.API_URL = '$API_URL';" > ../webapp/config.js
@@ -72,7 +73,8 @@ jobs:
             curl -sS "https://api.telegram.org/bot$BOT_TOKEN/$1" -H 'content-type: application/json' -d "$2" | jq -e '.ok' > /dev/null \
               || { echo "::error::Telegram отклонил $1"; exit 1; }
           }
-          call setWebhook "$(jq -n --arg u "$API_URL/webhook" --arg s "$SECRET" '{url: $u, secret_token: $s, allowed_updates: ["message", "callback_query"]}')"
+          # max_connections 1: сообщения обрабатываются по порядку, альбом не создаёт несколько тикетов
+          call setWebhook "$(jq -n --arg u "$API_URL/webhook" --arg s "$SECRET" '{url: $u, secret_token: $s, max_connections: 1, allowed_updates: ["message", "callback_query"]}')"
           call setMyCommands '{"commands":[{"command":"start","description":"Меню"},{"command":"new","description":"Новый тикет"},{"command":"tickets","description":"Мои тикеты"}],"scope":{"type":"all_private_chats"}}'
           call setChatMenuButton "$(jq -n --arg u "$WEBAPP_URL" '{menu_button: {type: "web_app", text: "Открыть", web_app: {url: $u}}}')"
 
