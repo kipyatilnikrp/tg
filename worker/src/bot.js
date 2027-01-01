@@ -6,7 +6,7 @@ import { replyOf } from './replies.js';
 import { describeStaffChat, isStaffChat, link, linkedTicket, saveMigration, ticketByTopic } from './staffchat.js';
 import { ack, edit, send, tg } from './telegram.js';
 import {
-  STATUS, UserError, anyTicket, createTicket, getMessages, getTicket, listAllTickets, listTickets, playerClose,
+  STATUS, UserError, anyTicket, createTicket, getMessages, getTicket, listAllTickets, listTickets, moveCloseButton, playerClose,
   playerReopen, playerReply, reopenButton, staffClose, staffReopen, staffReply, subjectFrom,
 } from './tickets.js';
 
@@ -173,6 +173,7 @@ async function onPrivateMessage(env, m, command) {
     await setState(env, user.id, 'ticket', ticket.id);
     const sent = await send(env, chatId, `✅ Тикет #${ticket.id} создан, поддержка его увидит. Ответ придёт сюда.\n\nХотите что-то добавить — просто пишите дальше.`,
       [[{ text: 'Закрыть тикет', callback_data: `close:${ticket.id}` }]]);
+    if (sent) await moveCloseButton(env, ticket, sent.message_id);
     return link(env, 'player_messages', chatId, sent ? [sent.message_id] : [], ticket.id);
   }
   await playerReply(env, user, id, text, attachment, { origin: m, reply });

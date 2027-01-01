@@ -263,6 +263,13 @@ try {
   assert.ok(last(3).reply_parameters.message_id);
   assert.equal(last(3).reply_parameters.quote, undefined);
 
+  // Кнопка «Вопрос решён» только под последним ответом
+  const previous = last(3).message_id;
+  await staffSay('И ещё', inTopic(topic), group);
+  const cleared = () => calls.findLast((c) => c.method === 'editMessageReplyMarkup' && c.chat_id === 3);
+  assert.deepEqual([cleared().target, cleared().reply_markup], [previous, undefined]);
+  assert.ok(last(3).reply_markup.inline_keyboard.length);
+
   // Приложение: цитата доходит в чат; чужое сообщение и выдуманная цитата не принимаются
   msgs = await thread();
   const body = { text: 'Из апки', reply_to: msgs[1].id, quote: 'портировали' };
@@ -297,7 +304,9 @@ try {
   assert.equal((await api(boss, '/admin/tickets')).data.find((t) => t.id === tid).nick, 'Oleg');
 
   // Закрытие и открытие темы вручную меняют тикет
+  const fresh = calls.findLast((c) => c.chat_id === 3 && /решён/.test(JSON.stringify(c.reply_markup ?? ''))).message_id;
   await staffSay(undefined, { ...inTopic(topic), forum_topic_closed: {} }, group);
+  assert.equal(cleared().target, fresh);
   assert.equal((await api(three, `/tickets/${tid}`)).data.status, 'closed');
   await staffSay(undefined, { ...inTopic(topic), forum_topic_reopened: {} }, group);
   assert.equal((await api(three, `/tickets/${tid}`)).data.status, 'open');

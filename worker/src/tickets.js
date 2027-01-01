@@ -3,7 +3,7 @@ import { adminChats, adminName } from './admins.js';
 import { getNick, titleOf } from './players.js';
 import { replyFor, resolveReply, saveCopies } from './replies.js';
 import { link, setTopicOpen, toStaffChat } from './staffchat.js';
-import { deliver, send, userName } from './telegram.js';
+import { deliver, send, tg, userName } from './telegram.js';
 
 export const LIMITS = { subject: 100, text: 2000, active: 5 };
 export const STATUS = { open: '🟡 Ждёт ответа', answered: '🟢 Есть ответ', closed: '⚪ Закрыт' };
@@ -153,6 +153,7 @@ export async function playerClose(env, user, id) {
   const ticket = await getTicket(env, id, user.id);
   if (ticket.status === 'closed') return;
   await setStatus(env, id, 'closed');
+  await moveCloseButton(env, ticket);
   await staffNote(env, ticket, '⚪ Игрок закрыл тикет');
   await setTopicOpen(env, ticket, false);
 }
@@ -170,6 +171,14 @@ export async function playerReopen(env, user, id) {
 const setStatus = (env, id, status) =>
   env.DB.prepare('UPDATE tickets SET status = ?, updated_at = ? WHERE id = ?').bind(status, now(), id).run();
 
+// Кнопка закрытия остаётся только под messageId, с прежнего сообщения убираем. null — убрать совсем.
+export async function moveCloseButton(env, ticket, messageId = null) {
+  await env.DB.prepare('UPDATE tickets SET button_id = ? WHERE id = ?').bind(messageId, ticket.id).run();
+  if (ticket.button_id && ticket.button_id !== messageId) {
+    await tg(env, 'editMessageReplyMarkup', { chat_id: ticket.user_id, message_id: ticket.button_id });
+  }
+}
+
 // origin — сообщение сотрудника, если он писал в чате: в группу дублируем только то, чего там ещё нет.
 // Возвращает, дошёл ли ответ игроку в чат.
 export async function staffReply(env, user, id, text, attachment, { origin, reply } = {}) {
@@ -182,6 +191,7 @@ export async function staffReply(env, user, id, text, attachment, { origin, repl
   const sent = await deliver(env, ticket.user_id, (mark) => `🛠 ${author} · тикет #${id}\n\n${mark}${text}`.trim(), attachment,
     [[{ text: '✅ Вопрос решён', callback_data: `close:${id}` }]], null, await replyFor(env, ticket.user_id, resolved));
   await link(env, 'player_messages', ticket.user_id, sent.ids, id);
+  if (sent.ok) await moveCloseButton(env, ticket, sent.ids[0]);
   await saveCopies(env, ticket.user_id, sent.ids, msgId);
   if (ticket.status === 'closed') await setTopicOpen(env, ticket, true);
   if (String(origin?.chat.id) !== env.STAFF_CHAT_ID) {
@@ -195,6 +205,7 @@ export async function staffClose(env, user, id) {
   const ticket = await anyTicket(env, id);
   if (ticket.status === 'closed') return false;
   await setStatus(env, id, 'closed');
+  await moveCloseButton(env, ticket);
   await send(env, ticket.user_id, `⚪ Поддержка закрыла тикет #${id} «${ticket.subject}».\nЕсли проблема осталась, откройте его снова.`, reopenButton(id));
   await staffNote(env, ticket, `⚪ ${adminName(user)}: тикет закрыт`);
   await setTopicOpen(env, ticket, false);
