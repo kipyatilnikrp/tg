@@ -3,7 +3,7 @@ import { safeEqual, verifyInitData, webhookSecret } from './auth.js';
 import { handleUpdate } from './bot.js';
 import { fileView, serveFile } from './files.js';
 import { addNews, deleteNews, listNews } from './news.js';
-import { getNick, setNick } from './players.js';
+import { getNick, saveUsername, setNick } from './players.js';
 import { tx } from './texts.js';
 import { withStaffChat } from './staffchat.js';
 import {
@@ -67,9 +67,10 @@ async function api(request, env, { pathname, origin }) {
 
   if (pathname === '/api/me' && !post) {
     if (admin) await rememberAdmin(env, user);
-    return { admin, nick: await getNick(env, user.id) };
+    await saveUsername(env, user);
+    return { admin, nick: await getNick(env, user.id), username: user.username ?? null };
   }
-  if (pathname === '/api/nick' && post) return { nick: await setNick(env, user.id, (await body()).nick) };
+  if (pathname === '/api/nick' && post) return { nick: await setNick(env, user, (await body()).nick) };
 
   const isAdminRoute = pathname.startsWith('/api/admin/');
   if (isAdminRoute && !admin) throw new UserError(tx('errorNoAccess'), 403);
@@ -97,7 +98,7 @@ async function api(request, env, { pathname, origin }) {
     })));
     return {
       id: ticketId, subject: ticket.subject, nick: ticket.nick, status: ticket.status, messages,
-      ...(isAdminRoute && { user_name: ticket.user_name, user_id: ticket.user_id }),
+      ...(isAdminRoute && { user_name: ticket.user_name, username: ticket.username, user_id: ticket.user_id }),
     };
   };
 

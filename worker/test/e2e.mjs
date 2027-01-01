@@ -90,7 +90,7 @@ try {
   }
   await say(1, 'Ivan_Petrov');
   assert.match(last(1).text, /Ivan_Petrov/);
-  assert.deepEqual((await api(one, '/me')).data, { admin: false, nick: 'Ivan_Petrov' });
+  assert.deepEqual((await api(one, '/me')).data, { admin: false, nick: 'Ivan_Petrov', username: null });
 
   await say(1, 'Пропал дом\nВчера вечером');
   assert.match(last(1).text, like('ticketCreated'));
@@ -319,6 +319,15 @@ try {
   await say(3, 'Опять');
   assert.notEqual(last(NEW).message_thread_id, topic);
   assert.equal(last(NEW).text, '👤 Опять');
+
+  // Юзернейм игрока: виден админу, обновляется сам, другим игрокам не отдаётся
+  const seen = async () => (await api(boss, `/admin/tickets/${tid}`)).data.username;
+  await api(initData(3, undefined, 'oleg_tg'), '/me');
+  assert.equal(await seen(), 'oleg_tg');
+  assert.equal((await api(boss, '/admin/tickets')).data.find((t) => t.id === tid).username, 'oleg_tg');
+  await api(initData(3, undefined, 'oleg_new'), '/me');
+  assert.equal(await seen(), 'oleg_new');
+  assert.equal('username' in (await api(three, `/tickets/${tid}`)).data, false);
 
   // ── Инъекции ──
   const four = initData(4);

@@ -1,6 +1,6 @@
 // Общая логика тикетов: её используют и чат, и мини-апп.
 import { adminChats, adminName } from './admins.js';
-import { getNick, titleOf } from './players.js';
+import { getNick, saveUsername, titleOf } from './players.js';
 import { replyFor, resolveReply, saveCopies } from './replies.js';
 import { isBlank, safeLine, safeText } from './sanitize.js';
 import { link, setTopicOpen, toStaffChat } from './staffchat.js';
@@ -37,7 +37,7 @@ export async function listTickets(env, userId) {
 // Для админов: сначала те, что ждут ответа
 export async function listAllTickets(env, limit = 100) {
   const { results } = await env.DB.prepare(
-    `SELECT t.id, t.subject, t.status, t.updated_at, t.user_name, p.nick
+    `SELECT t.id, t.subject, t.status, t.updated_at, t.user_name, p.nick, p.username
      FROM tickets t LEFT JOIN players p ON p.user_id = t.user_id
      ORDER BY CASE status WHEN 'open' THEN 0 WHEN 'answered' THEN 1 ELSE 2 END, updated_at DESC, id DESC LIMIT ?`,
   ).bind(limit).all();
@@ -52,7 +52,7 @@ export async function getTicket(env, id, userId) {
 
 // Без проверки владельца: вызывать только для поддержки
 export async function anyTicket(env, id) {
-  const ticket = await env.DB.prepare('SELECT t.*, p.nick FROM tickets t LEFT JOIN players p ON p.user_id = t.user_id WHERE t.id = ?').bind(id).first();
+  const ticket = await env.DB.prepare('SELECT t.*, p.nick, p.username FROM tickets t LEFT JOIN players p ON p.user_id = t.user_id WHERE t.id = ?').bind(id).first();
   if (!ticket) throw new UserError(tx('errorNotFound'), 404);
   return ticket;
 }
@@ -127,6 +127,7 @@ export async function createTicket(env, user, subject, text, attachment, origin)
   text = clean(text, LIMITS.text, tx('fieldMessage'), Boolean(attachment));
   const nick = await getNick(env, user.id);
   if (!nick) throw new UserError(tx('errorNeedNick'), 409);
+  await saveUsername(env, user);
   const t = now();
   // Лимит проверяется в самом INSERT, чтобы его нельзя было обойти параллельными запросами
   const ticket = await env.DB.prepare(
@@ -146,6 +147,7 @@ export async function createTicket(env, user, subject, text, attachment, origin)
 export async function playerReply(env, user, id, text, attachment, { origin, reply } = {}) {
   const ticket = await getTicket(env, id, user.id);
   if (ticket.status === 'closed') throw new UserError(tx('errorClosed'), 409);
+  await saveUsername(env, user);
   text = clean(text, LIMITS.text, tx('fieldMessage'), Boolean(attachment));
   const resolved = await resolveReply(env, id, reply);
   const msgId = await addMessage(env, id, text, attachment, 'open', { origin, reply: resolved });

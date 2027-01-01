@@ -66,7 +66,7 @@ async function onNickStep(env, m, state) {
   if (m.media_group_id && m.media_group_id === pending.at(-1)?.media_group_id) {
     return setState(env, user.id, 'nick', JSON.stringify({ pending: [...pending, m], back }));
   }
-  const nick = await setNick(env, user.id, m.text);
+  const nick = await setNick(env, user, m.text);
   if (back) await setState(env, user.id, back.step, back.data);
   else await clearState(env, user.id);
   await send(env, m.chat.id, pending.length || back

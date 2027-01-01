@@ -15,18 +15,21 @@
   <main id="view"></main>
 
   <nav id="tabs" aria-label="Разделы">
-    <button data-tab="home">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10.5 12 4l8 6.5V20h-5.5v-5h-5v5H4z"/></svg>
-      <span>Главная</span>
+    <button data-tab="tickets">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v3.5a2.5 2.5 0 0 0 0 5V18H3v-3.5a2.5 2.5 0 0 0 0-5zM14.5 6v2M14.5 11v2M14.5 16v2"/></svg>
+      <span>Тикеты</span>
     </button>
     <button data-tab="news">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2h-1M7.5 9h6M7.5 12.5h6M7.5 16h4"/></svg>
       <span>Новости</span>
     </button>
-    <!-- Три пустые кнопки: чтобы занять кнопку, добавьте иконку с подписью и экран в app.js -->
+    <button data-tab="home">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10.5 12 4l8 6.5V20h-5.5v-5h-5v5H4z"/></svg>
+      <span>Главная</span>
+    </button>
+    <!-- Две пустые кнопки: чтобы занять кнопку, добавьте иконку с подписью и экран в app.js -->
     <button data-tab="empty1" aria-label="Пустой раздел 1"><i></i></button>
     <button data-tab="empty2" aria-label="Пустой раздел 2"><i></i></button>
-    <button data-tab="empty3" aria-label="Пустой раздел 3"><i></i></button>
   </nav>
   <div id="toast" role="status"></div>
 </body>

@@ -10,9 +10,10 @@ const STATUS = { open: tx('statusOpen'), answered: tx('statusAnswered'), closed:
 let screen = 0; // растёт при каждом переходе: ответы от прошлых экранов отбрасываем
 let timer;
 let toastTimer;
-let goBack = home;
+let goBack = ticketsScreen;
 let admin = false;
 let nick = null;
+let username = null;
 let showAll = true; // админ: тикеты всех игроков или только свои
 
 // Тексты игроков попадают на страницу только через textContent
@@ -57,7 +58,7 @@ function open(tab, back, ...nodes) {
     if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
   }
-  goBack = back || home;
+  goBack = back || ticketsScreen;
   if (back) app?.BackButton?.show();
   else app?.BackButton?.hide();
   return screen;
@@ -93,29 +94,39 @@ function lightbox(url) {
   dialog.showModal();
 }
 
-async function home() {
+// Пока пустая: содержимое добавляется аргументами open(...)
+function home() {
+  open('home', null);
+}
+
+// Юзернейм, а если его нет — имя в Telegram
+const telegramOf = (t) => (t.username ? `@${t.username}` : t.user_name);
+
+async function ticketsScreen() {
   const hero = el('section', { className: 'hero' });
   hero.innerHTML = '<svg class="coil" viewBox="0 0 320 76" aria-hidden="true"><path pathLength="1" d="M4 10h34v40a14 14 0 0 0 28 0V24a14 14 0 0 1 28 0v26a14 14 0 0 0 28 0V24a14 14 0 0 1 28 0v26a14 14 0 0 0 28 0V24a14 14 0 0 1 28 0v26a14 14 0 0 0 28 0V24a14 14 0 0 1 28 0v26a14 14 0 0 0 28 0V10h32"/></svg>';
   hero.append(
-    el('h1', { textContent: tx('homeTitle') }),
-    el('p', { className: 'muted', textContent: tx('homeText') }),
+    el('h1', { textContent: tx('ticketsTitle') }),
+    el('p', { className: 'muted', textContent: tx('ticketsText') }),
     el('button', { className: 'primary', textContent: tx('createButton'), onclick: () => (nick || !app?.initData || !window.API_URL ? createScreen() : nickScreen(createScreen)) }),
   );
+  const named = username ? tx('yourNick', { nick, username: `@${username}` }) : tx('yourNickOnly', { nick });
+  const yourNick = nick ? named : tx('noNick');
   if (app?.initData && window.API_URL) {
-    hero.append(el('button', { className: 'nick', onclick: () => nickScreen(home) },
-      el('span', { textContent: nick ? tx('yourNick', { nick }) : tx('noNick') }), el('u', { textContent: nick ? tx('changeNick') : tx('setNick') })));
+    hero.append(el('button', { className: 'nick', onclick: () => nickScreen(ticketsScreen) },
+      el('span', { textContent: yourNick }), el('u', { textContent: nick ? tx('changeNick') : tx('setNick') })));
   }
   const list = el('div', {}, el('p', { className: 'muted', textContent: tx('loading') }));
   const all = admin && showAll;
   const mode = (label, value) => {
-    const b = el('button', { textContent: label, onclick: () => { showAll = value; home(); } });
+    const b = el('button', { textContent: label, onclick: () => { showAll = value; ticketsScreen(); } });
     b.setAttribute('aria-pressed', String(showAll === value));
     return b;
   };
   const heading = admin
     ? el('div', { className: 'switch' }, mode(tx('playersTickets'), true), mode(tx('myTickets'), false))
     : el('h2', { textContent: tx('myTickets') });
-  const current = open('home', null, hero, heading, list);
+  const current = open('tickets', null, hero, heading, list);
   try {
     const tickets = await api(all ? '/admin/tickets' : '/tickets');
     if (current !== screen) return;
@@ -123,7 +134,7 @@ async function home() {
       el('button', { className: 'ticket', onclick: () => ticketScreen(t.id, null, all) },
         el('b', { textContent: titleOf(t) }),
         el('span', { className: `status ${t.status}`, textContent: STATUS[t.status] }),
-        el('small', { textContent: `#${t.id} · ${date(t.updated_at)}${all ? ` · ${t.user_name}` : ''}` })))
+        el('small', { textContent: `#${t.id} · ${date(t.updated_at)}${all ? ` · ${telegramOf(t)}` : ''}` })))
       : [el('p', { className: 'muted', textContent: all ? tx('noPlayersTickets') : tx('noTickets') })]));
   } catch (e) {
     if (current === screen) list.replaceChildren(el('p', { className: 'muted', textContent: e.message }));
@@ -138,7 +149,7 @@ function nickScreen(next) {
   const submit = el('button', { className: 'primary', textContent: tx('save') });
   const form = el('form', {}, el('label', {}, tx('nickLabel'), input),
     el('p', { className: 'muted', textContent: tx('nickHint') }), submit);
-  const current = open('home', home, backLink() ?? '', el('h1', { textContent: nick ? tx('nickTitle') : tx('nickTitleFirst') }), form);
+  const current = open('tickets', ticketsScreen, backLink() ?? '', el('h1', { textContent: nick ? tx('nickTitle') : tx('nickTitleFirst') }), form);
   form.onsubmit = async (e) => {
     e.preventDefault();
     submit.disabled = true;
@@ -169,7 +180,7 @@ function createScreen() {
     }
     submit.disabled = false;
   };
-  open('home', home, backLink() ?? '', el('h1', { textContent: tx('newTitle') }), form);
+  open('tickets', ticketsScreen, backLink() ?? '', el('h1', { textContent: tx('newTitle') }), form);
 }
 
 // Выделенная часть сообщения или null
@@ -197,15 +208,15 @@ async function ticketScreen(id, ready, asStaff = false) {
     el('button', { type: 'button', ariaLabel: tx('cancelReply'), textContent: '✕', onclick: () => setReply(null) }));
   const form = el('form', { className: 'composer', hidden: true }, replyBar, text, submit);
   const close = el('button', { className: 'plain', textContent: tx('closeTicket'), hidden: true });
-  const current = open('home', home, backLink() ?? '', el('div', { className: 'head' }, title, status), player, thread, form, close);
+  const current = open('tickets', ticketsScreen, backLink() ?? '', el('div', { className: 'head' }, title, status), player, thread, form, close);
   let shown = '';
-  let playerNick = '';
+  let playerName = '';
   let reply = null; // { id, quote } — на что отвечаем
   const messages = new Map();
 
   const who = (m) => {
     if (m.staff) return m.author || tx('support');
-    return asStaff ? playerNick || tx('player') : tx('you');
+    return asStaff ? playerName : tx('you');
   };
   const setReply = (next) => {
     reply = next;
@@ -250,8 +261,11 @@ async function ticketScreen(id, ready, asStaff = false) {
     title.textContent = titleOf(t);
     status.className = `status ${t.status}`;
     status.textContent = `#${t.id} · ${STATUS[t.status]}`;
-    playerNick = t.nick;
-    if (asStaff) player.textContent = tx('playerInfo', { telegram: t.user_name, user: t.user_id });
+    if (asStaff) {
+      const telegram = telegramOf(t);
+      playerName = t.nick ? tx('playerName', { nick: t.nick, telegram }) : telegram;
+      player.textContent = tx('playerInfo', { nick: t.nick || tx('nickUnknown'), telegram, user: t.user_id });
+    }
     // Добавляем только новые сообщения, чтобы не перезагружать вложения и не прерывать видео
     if (!more) thread.replaceChildren();
     thread.append(...t.messages.slice(thread.children.length).map(bubble));
@@ -336,13 +350,15 @@ function newsForm() {
 
 const empty = (tab) => open(tab, null, el('p', { className: 'muted', textContent: tx('emptyTab') }));
 
-document.title = tx('homeTitle');
+document.title = tx('appTitle');
+document.querySelector('[data-tab=tickets] span').textContent = tx('tabTickets');
 document.querySelector('[data-tab=home] span').textContent = tx('tabHome');
 document.querySelector('[data-tab=news] span').textContent = tx('tabNews');
 
 document.getElementById('tabs').onclick = (e) => {
   const tab = e.target.closest('button')?.dataset.tab;
-  if (tab === 'home') home();
+  if (tab === 'tickets') ticketsScreen();
+  else if (tab === 'home') home();
   else if (tab === 'news') news();
   else if (tab) empty(tab);
 };
@@ -350,9 +366,9 @@ document.getElementById('tabs').onclick = (e) => {
 async function start() {
   const current = screen;
   if (app?.initData && window.API_URL) {
-    try { ({ admin, nick } = await api('/me')); } catch { /* ошибку покажет сам экран */ }
+    try { ({ admin, nick, username } = await api('/me')); } catch { /* ошибку покажет сам экран */ }
   }
-  if (current === screen) home(); // пока ждали, могли открыть другую вкладку
+  if (current === screen) ticketsScreen(); // пока ждали, могли открыть другую вкладку
 }
 
 app?.ready();

@@ -249,17 +249,22 @@ ID: {user}
 
 export const APP = {
   // ─────────────── НИЖНЯЯ ПАНЕЛЬ ───────────────
-  tabHome: `Главная`,
+  tabTickets: `Тикеты`,
   tabNews: `Новости`,
-  // Экран трёх пустых кнопок
+  tabHome: `Главная`,
+  // Экран двух пустых кнопок
   emptyTab: `Здесь пока пусто.`,
 
-  // ─────────────── ГЛАВНАЯ ───────────────
-  homeTitle: `{project}`,
-  homeText: `Проблема в игре? Создайте тикет, и поддержка ответит здесь и в чате с ботом.`,
+  // ─────────────── ВКЛАДКА «ТИКЕТЫ» ───────────────
+  // Название окна приложения
+  appTitle: `{project}`,
+  ticketsTitle: `Тикеты`,
+  ticketsText: `Проблема в игре? Создайте тикет, и поддержка ответит здесь и в чате с ботом.`,
   createButton: `Создать тикет`,
-  // {nick} — ник игрока
-  yourNick: `Ваш ник: {nick}`,
+  // {nick} — ник игрока, {username} — его юзернейм в Telegram
+  yourNick: `Ваш ник: {nick} · {username}`,
+  // То же, если юзернейма нет
+  yourNickOnly: `Ваш ник: {nick}`,
   noNick: `Вы ещё не представились`,
   changeNick: `Сменить`,
   setNick: `Указать ник`,
@@ -290,10 +295,14 @@ export const APP = {
   statusClosed: `Закрыт`,
   // Заголовок тикета. {nick} — ник, {subject} — тема
   title: `{nick} | {subject}`,
-  // Строка для админа. {telegram} — имя игрока в Telegram, {user} — его ID
-  playerInfo: `Telegram: {telegram} · id {user}`,
+  // Дальше {nick} — ник, {telegram} — юзернейм игрока (или имя в Telegram, если юзернейма нет)
+  // Строка под заголовком, видят админы. {user} — ID игрока
+  playerInfo: `Ник: {nick} · Telegram: {telegram} · id {user}`,
+  // Если игрок ещё не указал ник
+  nickUnknown: `не указан`,
+  // Автор сообщения, видят админы
+  playerName: `{nick} · {telegram}`,
   you: `Вы`,
-  player: `Игрок`,
   support: `Поддержка`,
   messageHint: `Сообщение`,
   answerHint: `Ответ игроку`,
