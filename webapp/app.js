@@ -1,7 +1,11 @@
+import { translator } from './fill.js';
+import { APP } from './texts.js';
+
+const tx = translator(APP);
 const app = window.Telegram?.WebApp;
 const view = document.getElementById('view');
 const toastBox = document.getElementById('toast');
-const STATUS = { open: 'Ждёт ответа', answered: 'Есть ответ', closed: 'Закрыт' };
+const STATUS = { open: tx('statusOpen'), answered: tx('statusAnswered'), closed: tx('statusClosed') };
 
 let screen = 0; // растёт при каждом переходе: ответы от прошлых экранов отбрасываем
 let timer;
@@ -27,8 +31,8 @@ function toast(text) {
 
 async function api(path, body) {
   const open = path === '/news'; // новости видны и без Telegram
-  if (!app?.initData && !open) throw new Error('Откройте приложение через бота в Telegram, чтобы работать с тикетами.');
-  if (!window.API_URL) throw new Error('Сервер поддержки ещё не подключён.');
+  if (!app?.initData && !open) throw new Error(tx('errorOpenInTelegram'));
+  if (!window.API_URL) throw new Error(tx('errorNoServer'));
   let res;
   try {
     res = await fetch(`${window.API_URL}/api${path}`, {
@@ -37,10 +41,10 @@ async function api(path, body) {
       body: body && JSON.stringify(body),
     });
   } catch {
-    throw new Error('Нет связи с сервером. Проверьте интернет.');
+    throw new Error(tx('errorOffline'));
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Ошибка сервера');
+  if (!res.ok) throw new Error(data.error || tx('errorServer'));
   return data;
 }
 
@@ -61,7 +65,7 @@ function open(tab, back, ...nodes) {
 
 const date = (sec) => new Date(sec * 1000).toLocaleString('ru', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 // Вне Telegram системной кнопки «Назад» нет
-const backLink = () => (app?.initData ? null : el('button', { className: 'plain', textContent: '← Назад', onclick: () => goBack() }));
+const backLink = () => (app?.initData ? null : el('button', { className: 'plain', textContent: tx('back'), onclick: () => goBack() }));
 
 const confirmDo = (question, action) => {
   const go = (ok) => ok && action();
@@ -70,21 +74,21 @@ const confirmDo = (question, action) => {
 };
 
 function attachment(file) {
-  if (file.type === 'big') return el('p', { className: 'muted', textContent: '📎 Файл больше 20 МБ, он доступен только в чате с ботом' });
+  if (file.type === 'big') return el('p', { className: 'muted', textContent: tx('fileTooBig') });
   if (file.type === 'image') {
-    const img = el('img', { src: file.url, alt: 'Вложение', loading: 'lazy' });
+    const img = el('img', { src: file.url, alt: tx('file'), loading: 'lazy' });
     return el('button', { className: 'photo', onclick: () => lightbox(file.url) }, img);
   }
   if (file.type === 'video') return el('video', { src: file.url, controls: true, playsInline: true, preload: 'metadata' });
   if (file.type === 'audio') return el('audio', { src: file.url, controls: true, preload: 'metadata' });
   return el('button', {
-    className: 'file', textContent: `📎 ${file.name}`,
+    className: 'file', textContent: tx('fileName', { name: file.name }),
     onclick: () => (app?.initData ? app.openLink(file.url) : window.open(file.url, '_blank', 'noopener')),
   });
 }
 
 function lightbox(url) {
-  const dialog = el('dialog', { onclick: () => dialog.close(), onclose: () => dialog.remove() }, el('img', { src: url, alt: 'Вложение' }));
+  const dialog = el('dialog', { onclick: () => dialog.close(), onclose: () => dialog.remove() }, el('img', { src: url, alt: tx('file') }));
   document.body.append(dialog);
   dialog.showModal();
 }
@@ -93,15 +97,15 @@ async function home() {
   const hero = el('section', { className: 'hero' });
   hero.innerHTML = '<svg class="coil" viewBox="0 0 320 76" aria-hidden="true"><path pathLength="1" d="M4 10h34v40a14 14 0 0 0 28 0V24a14 14 0 0 1 28 0v26a14 14 0 0 0 28 0V24a14 14 0 0 1 28 0v26a14 14 0 0 0 28 0V24a14 14 0 0 1 28 0v26a14 14 0 0 0 28 0V24a14 14 0 0 1 28 0v26a14 14 0 0 0 28 0V10h32"/></svg>';
   hero.append(
-    el('h1', { textContent: 'Kipyatilnik RP' }),
-    el('p', { className: 'muted', textContent: 'Проблема в игре? Создайте тикет, и поддержка ответит здесь и в чате с ботом.' }),
-    el('button', { className: 'primary', textContent: 'Создать тикет', onclick: () => (nick || !app?.initData || !window.API_URL ? createScreen() : nickScreen(createScreen)) }),
+    el('h1', { textContent: tx('homeTitle') }),
+    el('p', { className: 'muted', textContent: tx('homeText') }),
+    el('button', { className: 'primary', textContent: tx('createButton'), onclick: () => (nick || !app?.initData || !window.API_URL ? createScreen() : nickScreen(createScreen)) }),
   );
   if (app?.initData && window.API_URL) {
     hero.append(el('button', { className: 'nick', onclick: () => nickScreen(home) },
-      el('span', { textContent: nick ? `Ваш ник: ${nick}` : 'Вы ещё не представились' }), el('u', { textContent: nick ? 'Сменить' : 'Указать ник' })));
+      el('span', { textContent: nick ? tx('yourNick', { nick }) : tx('noNick') }), el('u', { textContent: nick ? tx('changeNick') : tx('setNick') })));
   }
-  const list = el('div', {}, el('p', { className: 'muted', textContent: 'Загружаем…' }));
+  const list = el('div', {}, el('p', { className: 'muted', textContent: tx('loading') }));
   const all = admin && showAll;
   const mode = (label, value) => {
     const b = el('button', { textContent: label, onclick: () => { showAll = value; home(); } });
@@ -109,8 +113,8 @@ async function home() {
     return b;
   };
   const heading = admin
-    ? el('div', { className: 'switch' }, mode('Тикеты игроков', true), mode('Мои тикеты', false))
-    : el('h2', { textContent: 'Мои тикеты' });
+    ? el('div', { className: 'switch' }, mode(tx('playersTickets'), true), mode(tx('myTickets'), false))
+    : el('h2', { textContent: tx('myTickets') });
   const current = open('home', null, hero, heading, list);
   try {
     const tickets = await api(all ? '/admin/tickets' : '/tickets');
@@ -120,21 +124,21 @@ async function home() {
         el('b', { textContent: titleOf(t) }),
         el('span', { className: `status ${t.status}`, textContent: STATUS[t.status] }),
         el('small', { textContent: `#${t.id} · ${date(t.updated_at)}${all ? ` · ${t.user_name}` : ''}` })))
-      : [el('p', { className: 'muted', textContent: all ? 'Игроки пока не создавали тикетов.' : 'Пока пусто. Созданные тикеты появятся здесь.' })]));
+      : [el('p', { className: 'muted', textContent: all ? tx('noPlayersTickets') : tx('noTickets') })]));
   } catch (e) {
     if (current === screen) list.replaceChildren(el('p', { className: 'muted', textContent: e.message }));
   }
 }
 
-const titleOf = (t) => (t.nick ? `${t.nick} | ${t.subject}` : t.subject);
+const titleOf = (t) => (t.nick ? tx('title', { nick: t.nick, subject: t.subject }) : t.subject);
 
 // next — куда вернуться после сохранения
 function nickScreen(next) {
-  const input = el('input', { minLength: 2, maxLength: 32, required: true, value: nick ?? '', placeholder: 'Ivan_Petrov', autocomplete: 'off', spellcheck: false });
-  const submit = el('button', { className: 'primary', textContent: 'Сохранить' });
-  const form = el('form', {}, el('label', {}, 'Ник в игре', input),
-    el('p', { className: 'muted', textContent: 'Поддержка видит его в ваших тикетах. Сменить можно в любой момент.' }), submit);
-  const current = open('home', home, backLink() ?? '', el('h1', { textContent: nick ? 'Сменить ник' : 'Как вас зовут в игре?' }), form);
+  const input = el('input', { minLength: 2, maxLength: 32, required: true, value: nick ?? '', placeholder: tx('nickExample'), autocomplete: 'off', spellcheck: false });
+  const submit = el('button', { className: 'primary', textContent: tx('save') });
+  const form = el('form', {}, el('label', {}, tx('nickLabel'), input),
+    el('p', { className: 'muted', textContent: tx('nickHint') }), submit);
+  const current = open('home', home, backLink() ?? '', el('h1', { textContent: nick ? tx('nickTitle') : tx('nickTitleFirst') }), form);
   form.onsubmit = async (e) => {
     e.preventDefault();
     submit.disabled = true;
@@ -149,10 +153,10 @@ function nickScreen(next) {
 }
 
 function createScreen() {
-  const subject = el('input', { maxLength: 100, required: true, placeholder: 'Например: пропал инвентарь' });
-  const text = el('textarea', { maxLength: 2000, required: true, rows: 7, placeholder: 'Что случилось и когда' });
-  const submit = el('button', { className: 'primary', textContent: 'Создать тикет' });
-  const form = el('form', {}, el('label', {}, 'Тема', subject), el('label', {}, 'Описание', text), submit);
+  const subject = el('input', { maxLength: 100, required: true, placeholder: tx('subjectExample') });
+  const text = el('textarea', { maxLength: 2000, required: true, rows: 7, placeholder: tx('textExample') });
+  const submit = el('button', { className: 'primary', textContent: tx('createButton') });
+  const form = el('form', {}, el('label', {}, tx('subjectLabel'), subject), el('label', {}, tx('textLabel'), text), submit);
   form.onsubmit = async (e) => {
     e.preventDefault();
     submit.disabled = true;
@@ -165,7 +169,7 @@ function createScreen() {
     }
     submit.disabled = false;
   };
-  open('home', home, backLink() ?? '', el('h1', { textContent: 'Новый тикет' }), form);
+  open('home', home, backLink() ?? '', el('h1', { textContent: tx('newTitle') }), form);
 }
 
 // Выделенная часть сообщения или null
@@ -184,15 +188,15 @@ async function ticketScreen(id, ready, asStaff = false) {
   const player = asStaff ? el('p', { className: 'muted' }) : '';
   const title = el('h2');
   const status = el('span');
-  const thread = el('div', { className: 'thread' }, el('p', { className: 'muted', textContent: 'Загружаем…' }));
-  const text = el('textarea', { rows: 2, maxLength: 2000, required: true, placeholder: asStaff ? 'Ответ игроку' : 'Сообщение' });
-  text.setAttribute('aria-label', 'Сообщение');
-  const submit = el('button', { className: 'primary', textContent: 'Отправить' });
+  const thread = el('div', { className: 'thread' }, el('p', { className: 'muted', textContent: tx('loading') }));
+  const text = el('textarea', { rows: 2, maxLength: 2000, required: true, placeholder: asStaff ? tx('answerHint') : tx('messageHint') });
+  text.setAttribute('aria-label', tx('messageHint'));
+  const submit = el('button', { className: 'primary', textContent: tx('send') });
   const replyText = el('span');
   const replyBar = el('div', { className: 'replying', hidden: true }, replyText,
-    el('button', { type: 'button', ariaLabel: 'Отменить ответ', textContent: '✕', onclick: () => setReply(null) }));
+    el('button', { type: 'button', ariaLabel: tx('cancelReply'), textContent: '✕', onclick: () => setReply(null) }));
   const form = el('form', { className: 'composer', hidden: true }, replyBar, text, submit);
-  const close = el('button', { className: 'plain', textContent: 'Закрыть тикет', hidden: true });
+  const close = el('button', { className: 'plain', textContent: tx('closeTicket'), hidden: true });
   const current = open('home', home, backLink() ?? '', el('div', { className: 'head' }, title, status), player, thread, form, close);
   let shown = '';
   let playerNick = '';
@@ -200,15 +204,15 @@ async function ticketScreen(id, ready, asStaff = false) {
   const messages = new Map();
 
   const who = (m) => {
-    if (m.staff) return m.author || 'Поддержка';
-    return asStaff ? playerNick || 'Игрок' : 'Вы';
+    if (m.staff) return m.author || tx('support');
+    return asStaff ? playerNick || tx('player') : tx('you');
   };
   const setReply = (next) => {
     reply = next;
     replyBar.hidden = !next;
     if (!next) return;
     const m = messages.get(next.id);
-    replyText.textContent = `${who(m)}: ${next.quote || m.text || '📎 Вложение'}`;
+    replyText.textContent = `${who(m)}: ${next.quote || m.text || tx('file')}`;
     text.focus();
   };
   const jump = (target) => {
@@ -221,18 +225,18 @@ async function ticketScreen(id, ready, asStaff = false) {
     const body = el('span', { className: 'text', textContent: m.text });
     const original = messages.get(m.reply_to);
     const quoted = original ? el('button', {
-      className: 'quoted', textContent: `${who(original)}: ${m.quote || original.text || '📎 Вложение'}`, onclick: () => jump(original.node),
+      className: 'quoted', textContent: `${who(original)}: ${m.quote || original.text || tx('file')}`, onclick: () => jump(original.node),
     }) : '';
     let quote = null;
     const answer = el('button', {
-      className: 'answer', textContent: 'Ответить',
+      className: 'answer', textContent: tx('reply'),
       // Нажатие снимает выделение, поэтому запоминаем его заранее
       onpointerdown: () => { quote = selectedIn(body, m.text); },
       onclick: () => { setReply({ id: m.id, quote }); quote = null; getSelection().removeAllRanges(); },
     });
     m.node = el('div', { className: `msg${m.staff ? ' staff' : ''}${Boolean(m.staff) === asStaff ? ' own' : ''}` },
       el('small', { textContent: `${who(m)} · ${date(m.created_at)}` }), quoted, m.file ? attachment(m.file) : '', body, answer);
-    m.label = () => { answer.textContent = selectedIn(body, m.text) ? 'Ответить на выделенное' : 'Ответить'; };
+    m.label = () => { answer.textContent = selectedIn(body, m.text) ? tx('replyToSelected') : tx('reply'); };
     return m.node;
   };
   document.onselectionchange = () => { if (current === screen) messages.forEach((m) => m.label()); };
@@ -247,7 +251,7 @@ async function ticketScreen(id, ready, asStaff = false) {
     status.className = `status ${t.status}`;
     status.textContent = `#${t.id} · ${STATUS[t.status]}`;
     playerNick = t.nick;
-    if (asStaff) player.textContent = `Telegram: ${t.user_name} · id ${t.user_id}`;
+    if (asStaff) player.textContent = tx('playerInfo', { telegram: t.user_name, user: t.user_id });
     // Добавляем только новые сообщения, чтобы не перезагружать вложения и не прерывать видео
     if (!more) thread.replaceChildren();
     thread.append(...t.messages.slice(thread.children.length).map(bubble));
@@ -271,7 +275,7 @@ async function ticketScreen(id, ready, asStaff = false) {
     }
   };
   close.onclick = () => {
-    confirmDo('Закрыть тикет? Писать в него больше не получится.', () => run(close, () => api(`${path}/close`, {})));
+    confirmDo(tx('closeQuestion'), () => run(close, () => api(`${path}/close`, {})));
   };
 
   try {
@@ -287,9 +291,9 @@ async function ticketScreen(id, ready, asStaff = false) {
 }
 
 async function news() {
-  const list = el('div', {}, el('p', { className: 'muted', textContent: 'Загружаем…' }));
-  const add = admin ? el('button', { className: 'primary', textContent: 'Добавить новость', onclick: newsForm }) : '';
-  const current = open('news', null, el('h1', { textContent: 'Новости' }), add, list);
+  const list = el('div', {}, el('p', { className: 'muted', textContent: tx('loading') }));
+  const add = admin ? el('button', { className: 'primary', textContent: tx('addNews'), onclick: newsForm }) : '';
+  const current = open('news', null, el('h1', { textContent: tx('newsTitle') }), add, list);
   const render = (items) => {
     if (current !== screen) return;
     list.replaceChildren(...(items.length ? items.map((n) => el('article', {},
@@ -297,10 +301,10 @@ async function news() {
       el('h2', { textContent: n.title }),
       n.file ? attachment(n.file) : '',
       el('p', { textContent: n.text }),
-      admin ? el('button', { className: 'plain', textContent: 'Удалить', onclick: () => remove(n) }) : ''))
-      : [el('p', { className: 'muted', textContent: 'Новостей пока нет.' })]));
+      admin ? el('button', { className: 'plain', textContent: tx('deleteNews'), onclick: () => remove(n) }) : ''))
+      : [el('p', { className: 'muted', textContent: tx('noNews') })]));
   };
-  const remove = (n) => confirmDo(`Удалить новость «${n.title}»?`, async () => {
+  const remove = (n) => confirmDo(tx('deleteNewsQuestion', { title: n.title }), async () => {
     try { render(await api(`/admin/news/${n.id}/delete`, {})); } catch (e) { toast(e.message); }
   });
   try {
@@ -313,10 +317,10 @@ async function news() {
 function newsForm() {
   const title = el('input', { maxLength: 100, required: true });
   const text = el('textarea', { maxLength: 3500, required: true, rows: 8 });
-  const submit = el('button', { className: 'primary', textContent: 'Опубликовать' });
-  const form = el('form', {}, el('label', {}, 'Заголовок', title), el('label', {}, 'Текст', text), submit,
-    el('p', { className: 'muted', textContent: 'Новость с фото или видео можно опубликовать в чате с ботом командой /news.' }));
-  const current = open('news', news, backLink() ?? '', el('h1', { textContent: 'Новая новость' }), form);
+  const submit = el('button', { className: 'primary', textContent: tx('publish') });
+  const form = el('form', {}, el('label', {}, tx('newsTitleLabel'), title), el('label', {}, tx('newsTextLabel'), text), submit,
+    el('p', { className: 'muted', textContent: tx('newsHint') }));
+  const current = open('news', news, backLink() ?? '', el('h1', { textContent: tx('newNewsTitle') }), form);
   form.onsubmit = async (e) => {
     e.preventDefault();
     submit.disabled = true;
@@ -330,7 +334,11 @@ function newsForm() {
   };
 }
 
-const empty = (tab) => open(tab, null, el('p', { className: 'muted', textContent: 'Здесь пока пусто.' }));
+const empty = (tab) => open(tab, null, el('p', { className: 'muted', textContent: tx('emptyTab') }));
+
+document.title = tx('homeTitle');
+document.querySelector('[data-tab=home] span').textContent = tx('tabHome');
+document.querySelector('[data-tab=news] span').textContent = tx('tabNews');
 
 document.getElementById('tabs').onclick = (e) => {
   const tab = e.target.closest('button')?.dataset.tab;

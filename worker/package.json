@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
-    "test": "node test/e2e.mjs"
+    "check": "node test/check.mjs",
+    "test": "node test/check.mjs && node test/e2e.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"

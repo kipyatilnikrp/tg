@@ -32,6 +32,10 @@ jobs:
         with:
           node-version: 22
 
+      # Ошибка в текстах или опасное место в коде останавливают обновление до публикации
+      - name: Проверка текстов и кода
+        run: node worker/test/check.mjs
+
       - name: Проверка секретов
         id: check
         run: |
@@ -75,8 +79,15 @@ jobs:
           }
           # max_connections 1: сообщения обрабатываются по порядку, альбом не создаёт несколько тикетов
           call setWebhook "$(jq -n --arg u "$API_URL/webhook" --arg s "$SECRET" '{url: $u, secret_token: $s, max_connections: 1, allowed_updates: ["message", "callback_query"]}')"
-          call setMyCommands '{"commands":[{"command":"start","description":"Написать в поддержку"},{"command":"new","description":"Новый тикет"},{"command":"tickets","description":"Мои тикеты"},{"command":"nick","description":"Сменить ник"}],"scope":{"type":"all_private_chats"}}'
-          call setChatMenuButton "$(jq -n --arg u "$WEBAPP_URL" '{menu_button: {type: "web_app", text: "Открыть", web_app: {url: $u}}}')"
+          call setMyCommands "$(node worker/scripts/telegram-menu.mjs commands)"
+          call setChatMenuButton "$(node worker/scripts/telegram-menu.mjs button "$WEBAPP_URL")"
+
+      # Браузер не должен смешать новые файлы приложения со старыми из кэша
+      - name: Версия файлов приложения
+        run: |
+          V=${GITHUB_SHA::8}
+          sed -i -E "s#(from '\./[a-z]+\.js)'#\1?v=$V'#" webapp/app.js webapp/fill.js
+          sed -i -E "s#(src|href)=\"(app\.js|config\.js|style\.css)\"#\1=\"\2?v=$V\"#" webapp/index.html
 
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -1,4 +1,6 @@
 // Ответы на сообщения и цитаты их частей.
+import { safeText } from './sanitize.js';
+import { tx } from './texts.js';
 
 export async function saveCopies(env, chatId, ids, msgId) {
   if (ids.length) {
@@ -22,8 +24,8 @@ export async function resolveReply(env, ticketId, reply) {
   if (!Number.isSafeInteger(reply?.to)) return null;
   const original = await env.DB.prepare('SELECT id, text FROM messages WHERE id = ? AND ticket_id = ?').bind(reply.to, ticketId).first();
   if (!original) return null;
-  const { quote } = reply;
-  const valid = typeof quote === 'string' && quote.trim() && quote.length <= 1024 && original.text.includes(quote);
+  const quote = typeof reply.quote === 'string' ? safeText(reply.quote) : '';
+  const valid = quote.trim() && quote.length <= 1024 && original.text.includes(quote);
   return { to: original.id, quote: valid ? quote : null, text: original.text };
 }
 
@@ -32,10 +34,10 @@ export async function replyFor(env, chatId, reply) {
   if (!reply) return null;
   const copy = await env.DB.prepare('SELECT message_id FROM copies WHERE msg_id = ? AND chat_id = ? ORDER BY message_id LIMIT 1')
     .bind(reply.to, Number(chatId)).first();
-  const snippet = (reply.quote ?? reply.text).trim().replace(/\s+/g, ' ') || '📎 Вложение';
+  const snippet = (reply.quote ?? reply.text).trim().replace(/\s+/g, ' ') || tx('file');
   return {
     messageId: copy?.message_id ?? null,
     quote: reply.quote,
-    mark: `↪️ «${snippet.length > 200 ? `${snippet.slice(0, 199)}…` : snippet}»\n`,
+    mark: `${tx('quote', { quote: snippet.length > 200 ? `${snippet.slice(0, 199)}…` : snippet })}\n`,
   };
 }

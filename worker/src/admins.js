@@ -1,3 +1,6 @@
+import { safeLine } from './sanitize.js';
+import { tx } from './texts.js';
+
 // ADMINS — ID и юзернеймы через пробел, запятую или с новой строки: "123456789, @nick"
 export function isAdmin(env, user) {
   const list = (env.ADMINS ?? '').toLowerCase().split(/[\s,;]+/).map((x) => x.replace(/^@/, '')).filter(Boolean);
@@ -17,6 +20,6 @@ const ANONYMOUS = 1087968824; // от этого ID Telegram присылает 
 
 // Подпись, которую видит игрок: имя из профиля, без юзернейма
 export function adminName(user) {
-  const name = [user.first_name, user.last_name].filter(Boolean).join(' ').trim();
-  return name && user.id !== ANONYMOUS ? `Поддержка | ${name}` : 'Поддержка';
+  const name = safeLine([user.first_name, user.last_name].filter(Boolean).join(' '));
+  return name && user.id !== ANONYMOUS ? tx('signature', { name }) : tx('signatureNoName');
 }

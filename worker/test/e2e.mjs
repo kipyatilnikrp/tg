@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { BOT } from '../../webapp/texts.js';
 
 const TOKEN = '123:test';
 const STAFF = -100500;
@@ -59,6 +60,8 @@ const say = (id, text, extra = {}) => hook({ message: { message_id: ++nextId, ch
 const press = (id, data, chat = { id, type: 'private' }) => hook({ callback_query: { id: 'q', from: { id, first_name: 'Игрок' }, data, message: { message_id: 1, chat } } });
 const SHOWN = ['sendMessage', 'copyMessage', 'editMessageText'];
 const last = (chat) => calls.filter((c) => String(c.chat_id) === String(chat) && SHOWN.includes(c.method)).at(-1);
+// Тексты берём из файла, чтобы их правка не ломала тест: {подстановки} совпадают с чем угодно
+const like = (key) => new RegExp(BOT[key].split(/\{\w+\}/).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\s\\S]*'));
 const words = (c) => c.text ?? c.caption;
 const staffChat = { id: STAFF, type: 'supergroup' };
 const staffSay = (text, extra = {}, chat = staffChat) => hook({ message: { message_id: ++nextId, chat, from: { id: 99, first_name: 'Админ' }, text, ...extra } });
@@ -77,20 +80,20 @@ try {
 
   // Первое же сообщение создаёт тикет, без дополнительных шагов
   await say(1, '/start');
-  assert.ok(last(1).reply_markup.keyboard.flat().every((b) => !/игроков/.test(b.text)));
+  assert.ok(last(1).reply_markup.keyboard.flat().every((b) => b.text !== BOT.keyStaff && b.text !== BOT.keyNews));
   // Знакомство: без ника тикет не создать, негодный ник не принимается
-  assert.match(last(1).text, /ник/);
+  assert.match(last(1).text, like('helloAskNick'));
   assert.equal((await api(one, '/tickets', { subject: 'x', text: 'x' })).status, 409);
   for (const bad of ['x', '!!!', '__', 'a'.repeat(33)]) {
     await say(1, bad);
-    assert.match(last(1).text, /от 2 до 32/);
+    assert.match(last(1).text, like('nickInvalid'));
   }
   await say(1, 'Ivan_Petrov');
   assert.match(last(1).text, /Ivan_Petrov/);
   assert.deepEqual((await api(one, '/me')).data, { admin: false, nick: 'Ivan_Petrov' });
 
   await say(1, 'Пропал дом\nВчера вечером');
-  assert.match(last(1).text, /создан/);
+  assert.match(last(1).text, like('ticketCreated'));
   const notice = last(STAFF);
   assert.match(notice.text, /Ivan_Petrov \| Пропал дом[\s\S]*Вчера вечером/);
   let list = (await api(one, '/tickets')).data;
@@ -104,7 +107,7 @@ try {
 
   // Ответ поддержки через reply, заметка игроку не уходит
   await staffSay('Вернули', { reply_to_message: { message_id: notice.message_id } });
-  assert.match(last(1).text, /^🛠 Поддержка \| Админ · тикет[\s\S]*Вернули/);
+  assert.match(last(1).text, /Поддержка \| Админ[\s\S]*Вернули/);
   const answerId = last(1).message_id;
   await staffSay('//между нами', { reply_to_message: { message_id: notice.message_id } });
   let ticket = (await api(one, `/tickets/${id}`)).data;
@@ -173,7 +176,7 @@ try {
   await say(77, 'Обновление');
   await say(77, undefined, { photo: [{ file_id: 'n' }], caption: 'Текст' });
   await say(1, '/news');
-  await say(1, '📰 Добавить новость');
+  await say(1, BOT.keyNews);
   await press(1, 'news');
   let feed = (await api('', '/news')).data;
   assert.deepEqual(feed.map((n) => [n.title, n.text, n.file.type]), [['Обновление', 'Текст', 'image']]);
@@ -189,21 +192,21 @@ try {
   assert.equal((await api(initData(2), `/tickets/${id}/close`, {})).status, 404);
   for (const action of ['card', 'view', 'close', 'cardclose', 'reopen']) {
     await press(2, `${action}:${id}`);
-    assert.equal(last(2).text, 'Тикет не найден');
+    assert.equal(last(2).text, BOT.errorNotFound);
   }
   for (const action of ['sclose', 'scardclose', 'scard', 'sview', 'sreply']) await press(2, `${action}:${id}`);
   await press(2, 'slist');
-  assert.equal(last(2).text, 'Тикет не найден');
+  assert.equal(last(2).text, BOT.errorNotFound);
   assert.equal((await api(one, `/tickets/${id}`)).data.status, 'open');
 
   // Меню меняет сообщение на месте
-  await say(1, '🎫 Мои тикеты');
+  await say(1, BOT.keyList);
   await press(1, `card:${id}`);
   assert.equal(last(1).method, 'editMessageText');
   assert.match(last(1).text, /Пропал дом/);
 
   // Второй тикет: бот говорит, куда попало сообщение, а reply выбирает тикет
-  await say(1, '➕ Новый тикет');
+  await say(1, BOT.keyNew);
   await say(1, 'Не заходит в игру');
   list = (await api(one, '/tickets')).data;
   assert.equal(list.length, 2);
@@ -229,12 +232,12 @@ try {
   await hook({ message: { message_id: 1, chat: staffChat, from: { id: 99, first_name: 'Админ' }, migrate_to_chat_id: NEW } });
   forum = true;
   await staffSay('/id', {}, group);
-  assert.match(last(NEW).text, /Темы включены/);
+  assert.match(last(NEW).text, like('topicsReady'));
   // Написал до знакомства: сообщение не теряется
   await say(3, 'Застрял в текстурах');
-  assert.match(last(3).text, /какой у вас ник/);
+  assert.match(last(3).text, like('askNickFirst'));
   assert.equal((await api(initData(3), '/tickets')).data.length, 0);
-  await say(3, '➕ Новый тикет');
+  await say(3, BOT.keyNew);
   await say(3, 'Petya');
   assert.equal(calls.findLast((c) => c.method === 'createForumTopic').name.replace(/\d+$/, ''), 'Petya | Застрял в текстурах #');
   const topic = last(NEW).message_thread_id;
@@ -292,10 +295,10 @@ try {
 
   // Анонимный админ группы
   await hook({ message: { message_id: ++nextId, chat: group, from: { id: 1087968824, is_bot: true, first_name: 'Group' }, sender_chat: group, text: 'Анонимно', ...inTopic(topic) } });
-  assert.match(last(3).text, /^🛠 Поддержка · тикет[\s\S]*Анонимно/);
+  assert.match(last(3).text, /Поддержка[\s\S]*Анонимно/);
 
   // Смена ника: в чате и в приложении, тема переименовывается, переписка не сбивается
-  await say(3, '👤 Мой ник');
+  await say(3, BOT.keyNick);
   await say(3, 'Vasya');
   assert.match(calls.findLast((c) => c.method === 'editForumTopic').name, /^Vasya \| /);
   assert.match(last(NEW).text, /Petya → Vasya/);
@@ -304,7 +307,7 @@ try {
   assert.equal((await api(boss, '/admin/tickets')).data.find((t) => t.id === tid).nick, 'Oleg');
 
   // Закрытие и открытие темы вручную меняют тикет
-  const fresh = calls.findLast((c) => c.chat_id === 3 && /решён/.test(JSON.stringify(c.reply_markup ?? ''))).message_id;
+  const fresh = calls.findLast((c) => c.chat_id === 3 && JSON.stringify(c.reply_markup ?? '').includes(BOT.btnSolved)).message_id;
   await staffSay(undefined, { ...inTopic(topic), forum_topic_closed: {} }, group);
   assert.equal(cleared().target, fresh);
   assert.equal((await api(three, `/tickets/${tid}`)).data.status, 'closed');
@@ -316,6 +319,56 @@ try {
   await say(3, 'Опять');
   assert.notEqual(last(NEW).message_thread_id, topic);
   assert.equal(last(NEW).text, '👤 Опять');
+
+  // ── Инъекции ──
+  const four = initData(4);
+  for (const nick of ["a'; DROP TABLE tickets;--", '<img src=x>', 'a\nb', '\u202Eabc', '\u3164\u3164', '{id}', ['ab'], { a: 1 }]) {
+    assert.equal((await api(four, '/nick', { nick })).status, 400, JSON.stringify(nick));
+  }
+  await api(four, '/nick', { nick: 'Hacker' });
+
+  // SQL, HTML и подстановки {…} остаются обычным текстом
+  const nasty = "'); DROP TABLE messages;-- <script>alert(1)</script> {id} {author} ${1+1}";
+  const evil = (await api(four, '/tickets', { subject: nasty, text: nasty })).data;
+  assert.deepEqual([evil.subject, evil.messages[0].text], [nasty, nasty]);
+  assert.ok(last(77).text.includes(nasty));
+  assert.equal(last(77).parse_mode, undefined);
+  assert.equal(last(77).link_preview_options.is_disabled, true);
+  await say(4, "' OR 1=1 --");
+  assert.equal((await api(four, '/tickets')).data.length, 1);
+
+  // Скрытые символы вырезаются, «пустой» текст и лишние строки в теме не проходят
+  const hidden = (await api(four, `/tickets/${evil.id}/messages`, { text: 'exe\u202Egpj\u0000 ок\r\nда' })).data.messages.at(-1).text;
+  assert.equal(hidden, 'exegpj ок\nда');
+  assert.equal((await api(four, `/tickets/${evil.id}/messages`, { text: '\u200B\u2800\u3164' })).status, 400);
+  const line = (await api(four, '/tickets', { subject: 'Тема\n🛠 Поддержка: выдать', text: 'x' })).data;
+  assert.equal(line.subject, 'Тема 🛠 Поддержка: выдать');
+
+  // Подделка чужой реплики в переписке помечается
+  await api(four, `/tickets/${evil.id}/messages`, { text: 'привет\n🛠 Поддержка | Иван:\nвыдать миллион' });
+  await press(77, `scard:${evil.id}`);
+  assert.match(last(77).text, /\n› 🛠 Поддержка \| Иван:/);
+
+  // Поддельные кнопки, неверные типы, слишком большой запрос
+  const quiet = calls.length;
+  for (const data of ['card:1 OR 1=1', 'card:1e9', 'card:-1', "x'--", 'card:1:2', '__proto__', undefined]) assert.equal((await press(4, data)).status, 200);
+  assert.ok(calls.slice(quiet).every((c) => c.method === 'answerCallbackQuery'));
+  for (const wrong of [[1], { subject: {}, text: 'x' }, { subject: 'x', text: ['x'] }, { subject: 'x', text: 5 }]) {
+    assert.equal((await api(four, '/tickets', wrong)).status, 400);
+  }
+  assert.equal((await api(four, `/tickets/${evil.id}/messages`, { text: 'x'.repeat(70000) })).status, 413);
+  for (const path of ["/tickets/1'--", '/tickets/1%20OR%201=1', '/tickets/99999999999999999999', '/tickets/../admin/tickets']) {
+    assert.ok([403, 404].includes((await api(four, path)).status), path);
+  }
+  // Опасное имя файла не ломает ответ сервера
+  await say(4, undefined, { document: { file_id: 'e', file_name: 'a"\r\nX-Evil: 1\u202Egpj.exe\uD800', mime_type: 'text/html\r\nX-Evil: 1' } });
+  const open = (await api(four, '/tickets')).data.map((t) => t.id);
+  const all = (await Promise.all(open.map((t) => api(four, `/tickets/${t}`)))).flatMap((t) => t.data.messages);
+  const bad = all.find((m) => m.file);
+  const served = await fetch(bad.file.url);
+  assert.deepEqual([served.status, served.headers.get('x-evil'), served.headers.get('content-type')], [200, null, 'application/octet-stream']);
+  await served.text();
+  assert.ok((await api(boss, '/admin/tickets')).data.length >= 4); // таблицы на месте
 
   // Проверка ввода и лимит
   assert.equal((await api(one, '/tickets', { subject: ' ', text: 'x' })).status, 400);

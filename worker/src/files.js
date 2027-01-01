@@ -1,5 +1,7 @@
 import { hmacHex, safeEqual } from './auth.js';
+import { safeLine } from './sanitize.js';
 import { tg } from './telegram.js';
+import { tx } from './texts.js';
 
 const MAX = 20 * 1024 * 1024; // больше бот скачать не может: ограничение Telegram
 const MIME = { photo: 'image/jpeg', video: 'video/mp4', animation: 'video/mp4', video_note: 'video/mp4', voice: 'audio/ogg', audio: 'audio/mpeg' };
@@ -25,7 +27,7 @@ const sign = (env, path, exp) => hmacHex(env.BOT_TOKEN, `file:${path}:${exp}`);
 export async function fileView(env, origin, table, id, raw) {
   if (!raw) return null;
   const file = JSON.parse(raw);
-  const view = { type: INLINE.test(file.mime) ? file.mime.split('/')[0] : 'file', name: file.name || 'Файл' };
+  const view = { type: INLINE.test(file.mime) ? file.mime.split('/')[0] : 'file', name: safeLine(file.name ?? '') || tx('fileNoName') };
   if (file.size > MAX) return { ...view, type: 'big' };
   const exp = (Math.floor(Date.now() / 3600000) + 2) * 3600;
   const path = `${table}/${id}`;
@@ -33,7 +35,7 @@ export async function fileView(env, origin, table, id, raw) {
 }
 
 export async function serveFile(request, env, url) {
-  const match = url.pathname.match(/^\/files\/((messages|news)\/(\d+))$/);
+  const match = url.pathname.match(/^\/files\/((messages|news)\/(\d{1,15}))$/);
   const exp = Number(url.searchParams.get('e'));
   if (!match || !(exp > Date.now() / 1000)
     || !safeEqual(url.searchParams.get('s') ?? '', await sign(env, match[1], exp))) {
@@ -50,7 +52,7 @@ export async function serveFile(request, env, url) {
   const inline = INLINE.test(file.mime);
   const headers = {
     'content-type': inline ? file.mime : 'application/octet-stream',
-    'content-disposition': inline ? 'inline' : `attachment; filename*=UTF-8''${encodeURIComponent(file.name || 'file').replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`,
+    'content-disposition': inline ? 'inline' : `attachment; filename*=UTF-8''${encodeURIComponent(safeLine(file.name ?? '') || 'file').replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`,
     'x-content-type-options': 'nosniff',
     'content-security-policy': "sandbox; default-src 'none'",
     'cache-control': 'private, max-age=3600',

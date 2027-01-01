@@ -1,8 +1,8 @@
 import { renameTopic } from './staffchat.js';
 import { UserError } from './tickets.js';
+import { tx } from './texts.js';
 
-// «Ник | Тема»
-export const titleOf = (ticket) => (ticket.nick ? `${ticket.nick} | ${ticket.subject}` : ticket.subject);
+export const titleOf = (ticket) => (ticket.nick ? tx('title', { nick: ticket.nick, subject: ticket.subject }) : ticket.subject);
 
 export async function getNick(env, userId) {
   const row = await env.DB.prepare('SELECT nick FROM players WHERE user_id = ?').bind(userId).first();
@@ -11,8 +11,8 @@ export async function getNick(env, userId) {
 
 export async function setNick(env, userId, value) {
   const nick = typeof value === 'string' ? value.trim().replace(/ +/g, ' ') : '';
-  if (!/^[\p{L}\p{N}_\-.[\] ]{2,32}$/u.test(nick) || !/[\p{L}\p{N}]/u.test(nick)) {
-    throw new UserError('Ник — от 2 до 32 символов: буквы, цифры, пробел и знаки _ - . [ ]\nНапример: Ivan_Petrov');
+  if (!/^[\p{L}\p{N}_\-.[\] ]{2,32}$/u.test(nick) || !/[\p{L}\p{N}]/u.test(nick) || /[\u115F\u1160\u3164\uFFA0]/.test(nick)) {
+    throw new UserError(tx('nickInvalid'));
   }
   const old = await getNick(env, userId);
   if (nick === old) return nick;

@@ -2,11 +2,12 @@
 import { adminChats, adminName } from './admins.js';
 import { getNick, titleOf } from './players.js';
 import { replyFor, resolveReply, saveCopies } from './replies.js';
+import { isBlank, safeLine, safeText } from './sanitize.js';
 import { link, setTopicOpen, toStaffChat } from './staffchat.js';
 import { deliver, send, tg, userName } from './telegram.js';
+import { tx } from './texts.js';
 
 export const LIMITS = { subject: 100, text: 2000, active: 5 };
-export const STATUS = { open: '🟡 Ждёт ответа', answered: '🟢 Есть ответ', closed: '⚪ Закрыт' };
 
 export class UserError extends Error {
   constructor(message, status = 400) {
@@ -18,11 +19,13 @@ export class UserError extends Error {
 export const now = () => Math.floor(Date.now() / 1000);
 
 export function clean(value, max, label, allowEmpty = false) {
-  const text = typeof value === 'string' ? value.trim() : '';
-  if (!text && !allowEmpty) throw new UserError(`${label}: нужен текст`);
-  if (text.length > max) throw new UserError(`${label}: не больше ${max} символов`);
+  const text = typeof value === 'string' ? safeText(value).trim() : '';
+  if (isBlank(text) && !allowEmpty) throw new UserError(tx('errorNoText', { field: label }));
+  if (text.length > max) throw new UserError(tx('errorTooLong', { field: label, max }));
   return text;
 }
+
+export const cleanLine = (value, max, label) => clean(typeof value === 'string' ? safeLine(value) : '', max, label);
 
 export async function listTickets(env, userId) {
   const { results } = await env.DB.prepare(
@@ -43,14 +46,14 @@ export async function listAllTickets(env, limit = 100) {
 
 export async function getTicket(env, id, userId) {
   const ticket = await anyTicket(env, id);
-  if (ticket.user_id !== userId) throw new UserError('Тикет не найден', 404);
+  if (ticket.user_id !== userId) throw new UserError(tx('errorNotFound'), 404);
   return ticket;
 }
 
 // Без проверки владельца: вызывать только для поддержки
 export async function anyTicket(env, id) {
   const ticket = await env.DB.prepare('SELECT t.*, p.nick FROM tickets t LEFT JOIN players p ON p.user_id = t.user_id WHERE t.id = ?').bind(id).first();
-  if (!ticket) throw new UserError('Тикет не найден', 404);
+  if (!ticket) throw new UserError(tx('errorNotFound'), 404);
   return ticket;
 }
 
@@ -82,31 +85,34 @@ const setCurrent = (env, userId, id) => env.DB.prepare(
 
 // Тема берётся из первой строки обращения
 export function subjectFrom(text) {
-  const line = text.trim().split('\n')[0].trim();
-  if (!line) return 'Вложение без описания';
+  const line = safeLine(safeText(text).trim().split('\n')[0]);
+  if (!line) return tx('subjectFile');
   return line.length > 60 ? `${line.slice(0, 59)}…` : line;
 }
 
 export const staffButtons = (ticket) => [[
-  ...(ticket.status === 'closed' ? [] : [{ text: '✍️ Ответить', callback_data: `sreply:${ticket.id}`, style: 'primary' }]),
-  { text: 'Переписка', callback_data: `sview:${ticket.id}` },
+  ...(ticket.status === 'closed' ? [] : [{ text: tx('btnAnswer'), callback_data: `sreply:${ticket.id}`, style: 'primary' }]),
+  { text: tx('btnHistory'), callback_data: `sview:${ticket.id}` },
 ]];
 
 async function notifyStaff(env, ticket, isNew, text, attachment, msgId, reply) {
-  const head = `${isNew ? '🆕 Тикет' : '💬 Тикет'} #${ticket.id}\n${titleOf(ticket)}\nTelegram: ${ticket.user_name}`;
+  const title = titleOf(ticket);
+  const head = isNew
+    ? tx('noticeNew', { id: ticket.id, title, telegram: ticket.user_name })
+    : tx('noticeMessage', { id: ticket.id, title, telegram: ticket.user_name });
   // Короткое обращение целиком уже стоит в заголовке
   const isSubject = isNew && text === ticket.subject;
   const full = (mark) => `${head}\n\n${mark}${isSubject ? '' : text}`.trim();
-  const plain = (mark) => `${full(mark)}\n\n↩️ Ответьте на это сообщение через reply`;
+  const plain = (mark) => `${full(mark)}\n\n${tx('noticeHint')}`;
   const admins = await adminChats(env);
   await Promise.all([
     toStaffChat(env, ticket, {
-      topicText: (mark) => `👤 ${mark}${text}`.trim(),
+      topicText: (mark) => tx('topicPlayer', { text: `${mark}${text}` }).trim(),
       plainText: plain,
       attachment,
       reply,
       msgId,
-      buttons: [[{ text: 'Переписка', callback_data: `sview:${ticket.id}` }, { text: 'Закрыть', callback_data: `sclose:${ticket.id}` }]],
+      buttons: [[{ text: tx('btnHistory'), callback_data: `sview:${ticket.id}` }, { text: tx('btnClose'), callback_data: `sclose:${ticket.id}` }]],
     }),
     ...admins.map(async (chatId) => {
       const sent = await deliver(env, chatId, full, attachment, staffButtons(ticket), null, await replyFor(env, chatId, reply));
@@ -117,10 +123,10 @@ async function notifyStaff(env, ticket, isNew, text, attachment, msgId, reply) {
 }
 
 export async function createTicket(env, user, subject, text, attachment, origin) {
-  subject = clean(subject, LIMITS.subject, 'Тема');
-  text = clean(text, LIMITS.text, 'Сообщение', Boolean(attachment));
+  subject = cleanLine(subject, LIMITS.subject, tx('fieldSubject'));
+  text = clean(text, LIMITS.text, tx('fieldMessage'), Boolean(attachment));
   const nick = await getNick(env, user.id);
-  if (!nick) throw new UserError('Сначала укажите свой ник в игре.', 409);
+  if (!nick) throw new UserError(tx('errorNeedNick'), 409);
   const t = now();
   // Лимит проверяется в самом INSERT, чтобы его нельзя было обойти параллельными запросами
   const ticket = await env.DB.prepare(
@@ -129,7 +135,7 @@ export async function createTicket(env, user, subject, text, attachment, origin)
      WHERE (SELECT COUNT(*) FROM tickets WHERE user_id = ?1 AND status != 'closed') < ?5
      RETURNING *`,
   ).bind(user.id, userName(user), subject, t, LIMITS.active).first();
-  if (!ticket) throw new UserError(`Можно держать открытыми не больше ${LIMITS.active} тикетов. Закройте решённые.`, 409);
+  if (!ticket) throw new UserError(tx('errorLimit', { max: LIMITS.active }), 409);
   ticket.nick = nick;
   const msgId = await addMessage(env, ticket.id, text, attachment, 'open', { origin });
   await setCurrent(env, user.id, ticket.id);
@@ -139,22 +145,22 @@ export async function createTicket(env, user, subject, text, attachment, origin)
 
 export async function playerReply(env, user, id, text, attachment, { origin, reply } = {}) {
   const ticket = await getTicket(env, id, user.id);
-  if (ticket.status === 'closed') throw new UserError('Тикет закрыт. Создайте новый.', 409);
-  text = clean(text, LIMITS.text, 'Сообщение', Boolean(attachment));
+  if (ticket.status === 'closed') throw new UserError(tx('errorClosed'), 409);
+  text = clean(text, LIMITS.text, tx('fieldMessage'), Boolean(attachment));
   const resolved = await resolveReply(env, id, reply);
   const msgId = await addMessage(env, id, text, attachment, 'open', { origin, reply: resolved });
   await setCurrent(env, user.id, id);
   await notifyStaff(env, ticket, false, text, attachment, msgId, resolved);
 }
 
-const staffNote = (env, ticket, text) => toStaffChat(env, ticket, { topicText: () => text, plainText: () => `#${ticket.id}: ${text}`, create: false });
+const staffNote = (env, ticket, text) => toStaffChat(env, ticket, { topicText: () => text, plainText: () => tx('plainNote', { id: ticket.id, message: text }), create: false });
 
 export async function playerClose(env, user, id) {
   const ticket = await getTicket(env, id, user.id);
   if (ticket.status === 'closed') return;
   await setStatus(env, id, 'closed');
   await moveCloseButton(env, ticket);
-  await staffNote(env, ticket, '⚪ Игрок закрыл тикет');
+  await staffNote(env, ticket, tx('noteClosedByPlayer'));
   await setTopicOpen(env, ticket, false);
 }
 
@@ -162,10 +168,10 @@ export async function playerReopen(env, user, id) {
   const ticket = await getTicket(env, id, user.id);
   if (ticket.status !== 'closed') return;
   const active = (await listTickets(env, user.id)).filter((t) => t.status !== 'closed').length;
-  if (active >= LIMITS.active) throw new UserError(`Можно держать открытыми не больше ${LIMITS.active} тикетов. Закройте решённые.`, 409);
+  if (active >= LIMITS.active) throw new UserError(tx('errorLimit', { max: LIMITS.active }), 409);
   await setStatus(env, id, 'open');
   await setTopicOpen(env, ticket, true);
-  await staffNote(env, ticket, '🟡 Игрок снова открыл тикет');
+  await staffNote(env, ticket, tx('noteReopened'));
 }
 
 const setStatus = (env, id, status) =>
@@ -183,20 +189,20 @@ export async function moveCloseButton(env, ticket, messageId = null) {
 // Возвращает, дошёл ли ответ игроку в чат.
 export async function staffReply(env, user, id, text, attachment, { origin, reply } = {}) {
   const ticket = await anyTicket(env, id);
-  text = clean(text, LIMITS.text, 'Ответ', Boolean(attachment));
+  text = clean(text, LIMITS.text, tx('fieldAnswer'), Boolean(attachment));
   const author = adminName(user);
   const resolved = await resolveReply(env, id, reply);
   const msgId = await addMessage(env, id, text, attachment, 'answered', { author, origin, reply: resolved });
   await setCurrent(env, ticket.user_id, id);
-  const sent = await deliver(env, ticket.user_id, (mark) => `🛠 ${author} · тикет #${id}\n\n${mark}${text}`.trim(), attachment,
-    [[{ text: '✅ Вопрос решён', callback_data: `close:${id}` }]], null, await replyFor(env, ticket.user_id, resolved));
+  const sent = await deliver(env, ticket.user_id, (mark) => tx('staffAnswer', { author, id, text: `${mark}${text}` }).trim(), attachment,
+    [[{ text: tx('btnSolved'), callback_data: `close:${id}` }]], null, await replyFor(env, ticket.user_id, resolved));
   await link(env, 'player_messages', ticket.user_id, sent.ids, id);
   if (sent.ok) await moveCloseButton(env, ticket, sent.ids[0]);
   await saveCopies(env, ticket.user_id, sent.ids, msgId);
   if (ticket.status === 'closed') await setTopicOpen(env, ticket, true);
   if (String(origin?.chat.id) !== env.STAFF_CHAT_ID) {
-    const body = (mark) => `🛠 ${author}:\n${mark}${text}`.trim();
-    await toStaffChat(env, ticket, { topicText: body, plainText: (mark) => `Тикет #${id}\n${body(mark)}`, attachment, reply: resolved, msgId });
+    const body = (mark) => tx('topicStaff', { author, text: `${mark}${text}` }).trim();
+    await toStaffChat(env, ticket, { topicText: body, plainText: (mark) => tx('plainNote', { id, message: body(mark) }), attachment, reply: resolved, msgId });
   }
   return sent.ok;
 }
@@ -206,8 +212,8 @@ export async function staffClose(env, user, id) {
   if (ticket.status === 'closed') return false;
   await setStatus(env, id, 'closed');
   await moveCloseButton(env, ticket);
-  await send(env, ticket.user_id, `⚪ Поддержка закрыла тикет #${id} «${ticket.subject}».\nЕсли проблема осталась, откройте его снова.`, reopenButton(id));
-  await staffNote(env, ticket, `⚪ ${adminName(user)}: тикет закрыт`);
+  await send(env, ticket.user_id, tx('closedByStaff', { id, subject: ticket.subject }), reopenButton(id));
+  await staffNote(env, ticket, tx('noteClosedByStaff', { author: adminName(user) }));
   await setTopicOpen(env, ticket, false);
   return true;
 }
@@ -218,4 +224,4 @@ export async function staffReopen(env, id) {
   if (ticket.status === 'closed') await setStatus(env, id, 'open');
 }
 
-export const reopenButton = (id) => [[{ text: '↩️ Открыть снова', callback_data: `reopen:${id}` }]];
+export const reopenButton = (id) => [[{ text: tx('btnReopen'), callback_data: `reopen:${id}` }]];

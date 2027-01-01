@@ -4,6 +4,7 @@ import { handleUpdate } from './bot.js';
 import { fileView, serveFile } from './files.js';
 import { addNews, deleteNews, listNews } from './news.js';
 import { getNick, setNick } from './players.js';
+import { tx } from './texts.js';
 import { withStaffChat } from './staffchat.js';
 import {
   UserError, anyTicket, createTicket, getMessages, getTicket, listAllTickets, listTickets,
@@ -37,7 +38,7 @@ export default {
       } catch (e) {
         const known = e instanceof UserError;
         if (!known) console.error(e.stack);
-        return Response.json({ error: known ? e.message : 'Ошибка сервера' }, { status: known ? e.status : 500, headers: cors });
+        return Response.json({ error: known ? e.message : tx('errorServer') }, { status: known ? e.status : 500, headers: cors });
       }
     }
     return new Response('Not found', { status: 404 });
@@ -47,8 +48,10 @@ export default {
 async function api(request, env, { pathname, origin }) {
   const post = request.method === 'POST';
   const body = async () => {
+    // Самое длинное законное сообщение занимает в разы меньше
+    if (Number(request.headers.get('content-length')) > 64 * 1024) throw new UserError(tx('errorBadRequest'), 413);
     const data = await request.json().catch(() => null);
-    if (!data || typeof data !== 'object') throw new UserError('Неверный запрос');
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new UserError(tx('errorBadRequest'));
     return data;
   };
   const allNews = async () => Promise.all((await listNews(env)).map(async ({ file, ...item }) =>
@@ -59,7 +62,7 @@ async function api(request, env, { pathname, origin }) {
 
   const initData = (request.headers.get('authorization') ?? '').replace(/^tma /, '');
   const user = env.BOT_TOKEN && await verifyInitData(initData, env.BOT_TOKEN);
-  if (!user) throw new UserError('Сессия устарела. Откройте приложение заново из Telegram.', 401);
+  if (!user) throw new UserError(tx('errorSession'), 401);
   const admin = isAdmin(env, user);
 
   if (pathname === '/api/me' && !post) {
@@ -69,9 +72,9 @@ async function api(request, env, { pathname, origin }) {
   if (pathname === '/api/nick' && post) return { nick: await setNick(env, user.id, (await body()).nick) };
 
   const isAdminRoute = pathname.startsWith('/api/admin/');
-  if (isAdminRoute && !admin) throw new UserError('Нет доступа', 403);
+  if (isAdminRoute && !admin) throw new UserError(tx('errorNoAccess'), 403);
 
-  const newsRoute = pathname.match(/^\/api\/admin\/news(?:\/(\d+)\/delete)?$/);
+  const newsRoute = pathname.match(/^\/api\/admin\/news(?:\/(\d{1,15})\/delete)?$/);
   if (newsRoute && post) {
     if (newsRoute[1]) await deleteNews(env, Number(newsRoute[1]));
     else {
@@ -81,8 +84,8 @@ async function api(request, env, { pathname, origin }) {
     return allNews();
   }
 
-  const route = pathname.match(/^\/api\/(?:admin\/)?tickets(?:\/(\d+)(?:\/(messages|close))?)?$/);
-  if (!route) throw new UserError('Не найдено', 404);
+  const route = pathname.match(/^\/api\/(?:admin\/)?tickets(?:\/(\d{1,15})(?:\/(messages|close))?)?$/);
+  if (!route) throw new UserError(tx('errorBadRequest'), 404);
   const id = Number(route[1]);
   const action = route[2];
 
@@ -100,7 +103,7 @@ async function api(request, env, { pathname, origin }) {
 
   if (!route[1]) {
     if (!post) return isAdminRoute ? listAllTickets(env) : listTickets(env, user.id);
-    if (isAdminRoute) throw new UserError('Метод не поддерживается', 405);
+    if (isAdminRoute) throw new UserError(tx('errorBadRequest'), 405);
     const data = await body();
     return full((await createTicket(env, user, data.subject, data.text)).id);
   }
@@ -115,5 +118,5 @@ async function api(request, env, { pathname, origin }) {
     else await playerClose(env, user, id);
     return full(id);
   }
-  throw new UserError('Метод не поддерживается', 405);
+  throw new UserError(tx('errorBadRequest'), 405);
 }

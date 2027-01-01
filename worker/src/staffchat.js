@@ -2,6 +2,7 @@
 import { titleOf } from './players.js';
 import { replyFor, saveCopies } from './replies.js';
 import { call, deliver, send, tg } from './telegram.js';
+import { tx } from './texts.js';
 
 const migratedKey = (chatId) => `staff_chat:${chatId}`;
 
@@ -18,17 +19,23 @@ export const saveMigration = (env, newId) =>
 
 export const isStaffChat = (env, chat) => Boolean(env.STAFF_CHAT_ID) && String(chat.id) === env.STAFF_CHAT_ID;
 
+// Имя таблицы нельзя передать параметром запроса, поэтому только из этого списка
+const linkTable = (name) => {
+  if (name !== 'staff_messages' && name !== 'player_messages') throw new Error('Unknown table');
+  return name;
+};
+
 // Связывает сообщение бота с тикетом, чтобы на него можно было ответить через reply
 export async function link(env, table, chatId, ids, ticketId) {
   if (ids.length) {
     await env.DB.batch(ids.map((id) => env.DB.prepare(
-      `INSERT OR REPLACE INTO ${table} (chat_id, message_id, ticket_id) VALUES (?, ?, ?)`,
+      `INSERT OR REPLACE INTO ${linkTable(table)} (chat_id, message_id, ticket_id) VALUES (?, ?, ?)`,
     ).bind(Number(chatId), id, ticketId)));
   }
 }
 
 export async function linkedTicket(env, table, chatId, messageId) {
-  const row = await env.DB.prepare(`SELECT ticket_id FROM ${table} WHERE chat_id = ? AND message_id = ?`).bind(chatId, messageId).first();
+  const row = await env.DB.prepare(`SELECT ticket_id FROM ${linkTable(table)} WHERE chat_id = ? AND message_id = ?`).bind(chatId, messageId).first();
   return row?.ticket_id ?? null;
 }
 
@@ -53,8 +60,8 @@ async function openTopic(env, ticket) {
   await send(
     env,
     env.STAFF_CHAT_ID,
-    `🎫 Тикет #${ticket.id}\n${titleOf(ticket)}\n\nTelegram: ${ticket.user_name}\nID: ${ticket.user_id}\n\nПишите прямо сюда — игрок получит всё, что вы отправите.\nЗаметка для своих: начните сообщение с //`,
-    [[{ text: 'Вся переписка', callback_data: `sview:${ticket.id}` }, { text: 'Закрыть тикет', callback_data: `sclose:${ticket.id}`, style: 'danger' }]],
+    tx('topicIntro', { id: ticket.id, title: titleOf(ticket), telegram: ticket.user_name, user: ticket.user_id }),
+    [[{ text: tx('btnFullHistory'), callback_data: `sview:${ticket.id}` }, { text: tx('btnCloseTicket'), callback_data: `sclose:${ticket.id}`, style: 'danger' }]],
     { message_thread_id: id },
   );
   return id;
@@ -86,18 +93,13 @@ export async function renameTopic(env, ticket, oldNick) {
   const thread = topicOf(env, ticket);
   if (!thread) return;
   await tg(env, 'editForumTopic', { chat_id: env.STAFF_CHAT_ID, message_thread_id: thread, name: topicName(ticket) });
-  if (oldNick) await send(env, env.STAFF_CHAT_ID, `👤 Игрок сменил ник: ${oldNick} → ${ticket.nick}`, null, { message_thread_id: thread });
+  if (oldNick) await send(env, env.STAFF_CHAT_ID, tx('noteNickChanged', { old: oldNick, nick: ticket.nick }), null, { message_thread_id: thread });
 }
 
 // Ответ на /id в группе: сразу говорит, чего не хватает для тем
 export async function describeStaffChat(env, chatId) {
   const chat = await tg(env, 'getChat', { chat_id: chatId });
   const me = await call(env, 'getChatMember', { chat_id: chatId, user_id: Number(env.BOT_TOKEN.split(':')[0]) });
-  if (chat?.is_forum && me.result?.can_manage_topics) return '✅ Темы включены: у каждого тикета будет своя тема.';
-  return [
-    'Сейчас тикеты приходят общей лентой, отвечать нужно через reply. Чтобы у каждого тикета была своя тема:',
-    `${chat?.is_forum ? '✅' : '1.'} включите «Темы» в настройках группы`,
-    `${me.result?.can_manage_topics ? '✅' : '2.'} сделайте бота администратором с правом «Управление темами»`,
-    'Потом отправьте /id ещё раз для проверки.',
-  ].join('\n');
+  if (chat?.is_forum && me.result?.can_manage_topics) return tx('topicsReady');
+  return tx('topicsHelp', { step1: chat?.is_forum ? '✅' : '1.', step2: me.result?.can_manage_topics ? '✅' : '2.' });
 }
