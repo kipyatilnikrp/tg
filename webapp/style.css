@@ -16,7 +16,7 @@ button { cursor: pointer; border: 0; background: none; -webkit-tap-highlight-col
 h1, h2, p { margin: 0; }
 h1 { font-size: 30px; line-height: 1.1; font-weight: 800; letter-spacing: -.02em; }
 h2 { font-size: 18px; }
-#view { max-width: 600px; margin: auto; padding: 20px 16px calc(var(--nav) + 20px); display: grid; gap: 16px; }
+#view { grid-template-columns: minmax(0, 1fr); max-width: 600px; margin: auto; padding: 20px 16px calc(var(--nav) + 20px); display: grid; gap: 16px; }
 .muted { color: var(--muted); }
 
 /* Главная: спираль кипятильника */
@@ -44,7 +44,9 @@ input, textarea { width: 100%; background: var(--panel); border: 1px solid var(-
 
 .head { display: flex; justify-content: space-between; gap: 12px; align-items: start; }
 .head h2, .msg, article p { overflow-wrap: anywhere; }
-.thread { display: grid; gap: 8px; }
+.head h2 { min-width: 0; }
+.head .status { flex: none; }
+.thread { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .msg { max-width: 84%; padding: 9px 12px; border-radius: 14px; white-space: pre-wrap; justify-self: start; background: var(--panel); }
 .msg.own { justify-self: end; }
 .msg.staff { background: none; border: 1px solid var(--heat); }
