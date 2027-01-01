@@ -1,0 +1,80 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: deploy
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+      STAFF_CHAT_ID: ${{ vars.STAFF_CHAT_ID }}
+      WEBAPP_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Проверка секретов
+        id: check
+        run: |
+          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ] && [ -n "$BOT_TOKEN" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Секреты не заданы: публикуется только мини-апп, бот не разворачивается. См. README."
+          fi
+
+      - name: Бот и база
+        if: steps.check.outputs.ready == 'true'
+        working-directory: worker
+        run: |
+          set -euo pipefail
+          npm ci
+          npx wrangler d1 info tg-tickets --json > /tmp/db.json 2>/dev/null || {
+            npx wrangler d1 create tg-tickets
+            npx wrangler d1 info tg-tickets --json > /tmp/db.json
+          }
+          DB_ID=$(jq -er .uuid /tmp/db.json)
+          sed -i "s/00000000-0000-0000-0000-000000000000/$DB_ID/" wrangler.toml
+          npx wrangler d1 migrations apply DB --remote
+          npx wrangler deploy --var "WEBAPP_URL:$WEBAPP_URL" --var "STAFF_CHAT_ID:$STAFF_CHAT_ID" | tee /tmp/deploy.log
+          printf '%s' "$BOT_TOKEN" | npx wrangler secret put BOT_TOKEN
+          API_URL=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' /tmp/deploy.log | head -1)
+          echo "window.API_URL = '$API_URL';" > ../webapp/config.js
+          echo "API_URL=$API_URL" >> "$GITHUB_ENV"
+
+      - name: Настройка Telegram
+        if: steps.check.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          SECRET=$(printf 'webhook:%s' "$BOT_TOKEN" | sha256sum | cut -d' ' -f1)
+          echo "::add-mask::$SECRET"
+          call() {
+            curl -sS "https://api.telegram.org/bot$BOT_TOKEN/$1" -H 'content-type: application/json' -d "$2" | jq -e '.ok' > /dev/null \
+              || { echo "::error::Telegram отклонил $1"; exit 1; }
+          }
+          call setWebhook "$(jq -n --arg u "$API_URL/webhook" --arg s "$SECRET" '{url: $u, secret_token: $s, allowed_updates: ["message", "callback_query"]}')"
+          call setMyCommands '{"commands":[{"command":"start","description":"Меню"},{"command":"new","description":"Новый тикет"},{"command":"tickets","description":"Мои тикеты"}],"scope":{"type":"all_private_chats"}}'
+          call setChatMenuButton "$(jq -n --arg u "$WEBAPP_URL" '{menu_button: {type: "web_app", text: "Открыть", web_app: {url: $u}}}')"
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: webapp
+      - uses: actions/deploy-pages@v4
+        id: pages

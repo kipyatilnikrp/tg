@@ -1,0 +1,64 @@
+:root {
+  --bg: var(--tg-theme-bg-color, #15191c);
+  --panel: var(--tg-theme-secondary-bg-color, #20272b);
+  --text: var(--tg-theme-text-color, #eef1f2);
+  --muted: var(--tg-theme-hint-color, #93a0a6);
+  --heat: #ff5a1f;
+  --heat-ink: #1d0a02;
+  --line: color-mix(in srgb, var(--text) 12%, transparent);
+  --nav: calc(58px + env(safe-area-inset-bottom));
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.45 system-ui, sans-serif; }
+button, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; border: 0; background: none; -webkit-tap-highlight-color: transparent; }
+:focus-visible { outline: 2px solid var(--heat); outline-offset: 2px; }
+h1, h2, p { margin: 0; }
+h1 { font-size: 30px; line-height: 1.1; font-weight: 800; letter-spacing: -.02em; }
+h2 { font-size: 18px; }
+#view { max-width: 600px; margin: auto; padding: 20px 16px calc(var(--nav) + 20px); display: grid; gap: 16px; }
+.muted { color: var(--muted); }
+
+/* Главная: спираль кипятильника */
+.hero { display: grid; gap: 12px; padding-bottom: 8px; }
+.coil { width: 100%; height: 76px; fill: none; stroke: var(--heat); stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; }
+.coil path { stroke-dasharray: 1; animation: heat 1.1s ease-out; }
+@keyframes heat { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) { .coil path { animation: none; } }
+
+.primary { background: var(--heat); color: var(--heat-ink); font-weight: 700; padding: 14px 18px; border-radius: 12px; width: 100%; }
+.primary:disabled { opacity: .5; }
+.plain { color: var(--muted); padding: 10px; min-height: 44px; }
+
+.ticket { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; width: 100%; padding: 13px 0; text-align: left; border-top: 1px solid var(--line); }
+.ticket b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ticket small { color: var(--muted); }
+.status { font-size: 13px; color: var(--muted); white-space: nowrap; }
+.status.answered { color: var(--heat); font-weight: 700; }
+
+form { display: grid; gap: 14px; }
+label { display: grid; gap: 6px; font-weight: 600; }
+input, textarea { width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; font-weight: 400; resize: none; }
+
+.head { display: flex; justify-content: space-between; gap: 12px; align-items: start; }
+.head h2, .msg, article p { overflow-wrap: anywhere; }
+.thread { display: grid; gap: 8px; }
+.msg { max-width: 84%; padding: 9px 12px; border-radius: 14px; white-space: pre-wrap; justify-self: end; background: var(--panel); }
+.msg.staff { justify-self: start; background: none; border: 1px solid var(--heat); }
+.msg small { display: block; color: var(--muted); font-size: 12px; }
+.composer { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: end; }
+.composer .primary { width: auto; }
+
+article { display: grid; gap: 6px; padding: 14px 0; border-top: 1px solid var(--line); }
+article p { white-space: pre-wrap; }
+
+#tabs { position: fixed; inset: auto 0 0; height: var(--nav); padding-bottom: env(safe-area-inset-bottom); display: grid; grid-template-columns: repeat(5, 1fr); background: var(--bg); border-top: 1px solid var(--line); }
+#tabs button { display: grid; place-content: center; justify-items: center; gap: 2px; color: var(--muted); font-size: 11px; padding: 0; }
+#tabs svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+#tabs i { width: 24px; height: 24px; border: 1.8px dashed currentColor; border-radius: 7px; opacity: .6; }
+#tabs [aria-current] { color: var(--text); }
+#tabs [aria-current] svg { stroke: var(--heat); }
+#tabs [aria-current] i { border-color: var(--heat); opacity: 1; }
+
+#toast { position: fixed; left: 16px; right: 16px; bottom: calc(var(--nav) + 12px); max-width: 568px; margin: auto; padding: 12px 14px; border-radius: 12px; background: var(--text); color: var(--bg); visibility: hidden; }
+#toast.on { visibility: visible; }

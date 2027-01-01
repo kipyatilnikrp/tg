@@ -1,0 +1,13 @@
+{
+  "name": "tg-bot",
+  "private": true,
+  "engines": { "node": ">=22.19" },
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "test": "node test/e2e.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

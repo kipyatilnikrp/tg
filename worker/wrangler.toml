@@ -1,0 +1,15 @@
+name = "tg-bot"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+workers_dev = true
+
+[vars]
+TG_API = "https://api.telegram.org"
+WEBAPP_URL = "https://kipyatilnikrp.github.io/tg/"
+STAFF_CHAT_ID = ""
+
+[[d1_databases]]
+binding = "DB"
+database_name = "tg-tickets"
+# Настоящий id подставляет GitHub Actions при деплое
+database_id = "00000000-0000-0000-0000-000000000000"
