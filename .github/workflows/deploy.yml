@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.pages.outputs.page_url }}
+      url: ${{ steps.pages.outputs.page_url || steps.pages2.outputs.page_url || steps.pages3.outputs.page_url }}
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -92,5 +92,25 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: webapp
-      - uses: actions/deploy-pages@v4
+
+      # GitHub иногда не сразу видит только что загруженные файлы, поэтому до трёх попыток с паузой
+      - name: Публикация приложения
         id: pages
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+      - name: Пауза перед второй попыткой
+        if: steps.pages.outcome == 'failure'
+        run: sleep 20
+      - name: Публикация приложения, попытка 2
+        id: pages2
+        if: steps.pages.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+      - name: Пауза перед третьей попыткой
+        if: steps.pages2.outcome == 'failure'
+        run: sleep 60
+      # Если не вышло и в третий раз, запуск помечается ошибкой
+      - name: Публикация приложения, попытка 3
+        id: pages3
+        if: steps.pages2.outcome == 'failure'
+        uses: actions/deploy-pages@v4
