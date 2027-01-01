@@ -86,10 +86,9 @@ async function api(request, env, { pathname, origin }) {
 
   const full = async (ticketId) => {
     const ticket = isAdminRoute ? await anyTicket(env, ticketId) : await getTicket(env, ticketId, user.id);
-    const messages = await Promise.all((await getMessages(env, ticketId)).map(async ({ author, file, ...m }) => ({
+    const messages = await Promise.all((await getMessages(env, ticketId)).map(async ({ file, ...m }) => ({
       ...m,
       file: await fileView(env, origin, 'messages', m.id, file),
-      ...(isAdminRoute && { author }),
     })));
     return {
       id: ticketId, subject: ticket.subject, status: ticket.status, messages,
@@ -106,9 +105,10 @@ async function api(request, env, { pathname, origin }) {
   if (!action && !post) return full(id);
   if (action && post) {
     if (action === 'messages') {
-      const { text } = await body();
-      if (isAdminRoute) await staffReply(env, user, id, text);
-      else await playerReply(env, user, id, text);
+      const data = await body();
+      const options = { reply: { to: data.reply_to, quote: data.quote } };
+      if (isAdminRoute) await staffReply(env, user, id, data.text, null, options);
+      else await playerReply(env, user, id, data.text, null, options);
     } else if (isAdminRoute) await staffClose(env, user, id);
     else await playerClose(env, user, id);
     return full(id);

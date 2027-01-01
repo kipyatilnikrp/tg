@@ -23,6 +23,7 @@ const telegram = createServer(async (req, res) => {
   const body = JSON.parse(raw);
   const call = { method: req.url.split('/').pop(), ...body, target: body.message_id, message_id: ++nextId };
   calls.push(call);
+  if (call.reply_parameters?.quote === 'жирный') return res.end(JSON.stringify({ ok: false, description: 'Bad Request: QUOTE_TEXT_INVALID' }));
   const refuse = (description) => res.end(JSON.stringify({ ok: false, description }));
   if (call.method === 'createForumTopic' && !forum) return refuse('Bad Request: the chat is not a forum');
   if (deleted.has(call.message_thread_id)) return refuse('Bad Request: message thread not found');
@@ -92,7 +93,7 @@ try {
 
   // Ответ поддержки через reply, заметка игроку не уходит
   await staffSay('Вернули', { reply_to_message: { message_id: notice.message_id } });
-  assert.match(last(1).text, /Поддержка[\s\S]*Вернули/);
+  assert.match(last(1).text, /Админ 1[\s\S]*Вернули/);
   const answerId = last(1).message_id;
   await staffSay('//между нами', { reply_to_message: { message_id: notice.message_id } });
   let ticket = (await api(one, `/tickets/${id}`)).data;
@@ -140,12 +141,13 @@ try {
   }
   assert.equal((await api(boss, '/admin/tickets')).data.length, 1);
 
-  // Ответ админа из приложения: игроку в чат и в группу; имя сотрудника игрок не видит
+  // Ответ админа из приложения: игроку в чат и в группу, вместо имени — номер
   const byApp = (await api(boss, `/admin/tickets/${id}/messages`, { text: 'Из приложения' })).data;
-  assert.match(byApp.messages.at(-1).author, /bOSS/);
+  assert.equal(byApp.messages.at(-1).author, 'Админ 2');
+  assert.ok(!calls.some((c) => /bOSS|Админ[^ ]|Админ @/i.test(words(c) ?? '')));
   assert.match(last(1).text, /Из приложения/);
   assert.match(last(STAFF).text, /Из приложения/);
-  assert.equal('author' in (await api(one, `/tickets/${id}`)).data.messages.at(-1), false);
+  assert.equal((await api(one, `/tickets/${id}`)).data.messages.at(-1).author, 'Админ 2');
 
   // Уведомление админу в личку и ответ на него
   await api(one, `/tickets/${id}/messages`, { text: 'Ещё вопрос' });
@@ -228,6 +230,45 @@ try {
   await staffSay('//читер?', inTopic(topic), group);
   await staffSay('болтовня в общей теме', {}, group);
   assert.deepEqual((await api(three, `/tickets/${tid}`)).data.messages.map((m) => m.text), ['Застрял в текстурах', 'Телепортировали']);
+
+  // Ответы и цитаты: чат → тема
+  const thread = async () => (await api(three, `/tickets/${tid}`)).data.messages;
+  const answer = last(3);
+  await say(3, 'А это?', { reply_to_message: { message_id: answer.message_id }, quote: { text: 'Телепорт', is_manual: true } });
+  let msgs = await thread();
+  assert.deepEqual([msgs.at(-1).reply_to, msgs.at(-1).quote], [msgs.at(-2).id, 'Телепорт']);
+  assert.equal(last(NEW).reply_parameters.quote, 'Телепорт');
+  assert.equal(last(NEW).text, '👤 А это?');
+
+  // Тема → чат: настоящий reply на исходное сообщение игрока
+  const asked = last(NEW).message_id;
+  await staffSay('Тоже', { ...inTopic(topic), reply_to_message: { message_id: asked } }, group);
+  assert.ok(last(3).reply_parameters.message_id);
+  assert.equal(last(3).reply_parameters.quote, undefined);
+
+  // Приложение: цитата доходит в чат; чужое сообщение и выдуманная цитата не принимаются
+  msgs = await thread();
+  const body = { text: 'Из апки', reply_to: msgs[1].id, quote: 'портировали' };
+  assert.equal((await api(three, `/tickets/${tid}/messages`, body)).data.messages.at(-1).quote, 'портировали');
+  assert.equal(last(NEW).reply_parameters.quote, 'портировали');
+  const fake = (await api(three, `/tickets/${tid}/messages`, { ...body, quote: 'не было' })).data.messages.at(-1);
+  assert.deepEqual([fake.reply_to, fake.quote], [msgs[1].id, null]);
+  assert.equal((await api(three, `/tickets/${tid}/messages`, { ...body, reply_to: 1 })).data.messages.at(-1).reply_to, null);
+
+  // Сообщения из приложения в чате игрока нет: вместо reply строка с цитатой
+  const fromApp = (await thread()).at(-1).id;
+  await api(boss, `/admin/tickets/${tid}/messages`, { text: 'Понял', reply_to: fromApp, quote: 'апки' });
+  assert.match(last(3).text, /↪️ «апки»\nПонял/);
+
+  // Telegram отклонил цитату: ответ всё равно доходит
+  await say(3, 'тут жирный текст');
+  await api(boss, `/admin/tickets/${tid}/messages`, { text: 'Вижу', reply_to: (await thread()).at(-1).id, quote: 'жирный' });
+  assert.match(last(3).text, /↪️ «жирный»\nВижу/);
+  assert.ok(last(3).reply_parameters.message_id);
+
+  // Анонимный админ группы
+  await hook({ message: { message_id: ++nextId, chat: group, from: { id: 1087968824, is_bot: true, first_name: 'Group' }, sender_chat: group, text: 'Анонимно', ...inTopic(topic) } });
+  assert.match(last(3).text, /Анонимно/);
 
   // Закрытие и открытие темы вручную меняют тикет
   await staffSay(undefined, { ...inTopic(topic), forum_topic_closed: {} }, group);

@@ -1,6 +1,7 @@
-import { isAdmin, rememberAdmin } from './admins.js';
+import { adminName, isAdmin, rememberAdmin } from './admins.js';
 import { extractFile } from './files.js';
 import { NEWS_LIMITS, addNews, deleteNews } from './news.js';
+import { replyOf } from './replies.js';
 import { describeStaffChat, isStaffChat, link, linkedTicket, saveMigration, ticketByTopic } from './staffchat.js';
 import { ack, edit, send, tg } from './telegram.js';
 import {
@@ -59,7 +60,8 @@ async function onMessage(env, m) {
 
 async function onStaffMessage(env, m, command) {
   if (m.migrate_to_chat_id) return saveMigration(env, m.migrate_to_chat_id);
-  if (m.from?.is_bot) return;
+  // Анонимный админ пишет от имени самой группы, остальных ботов не слушаем
+  if (m.from?.is_bot && m.sender_chat?.id !== m.chat.id) return;
   const topicTicket = await ticketByTopic(env, m);
   if (topicTicket && m.forum_topic_closed) return staffClose(env, m.from, topicTicket);
   if (topicTicket && m.forum_topic_reopened) return staffReopen(env, topicTicket);
@@ -71,7 +73,7 @@ async function onStaffMessage(env, m, command) {
 }
 
 async function replyAsStaff(env, m, id) {
-  const delivered = await staffReply(env, m.from, id, textOf(m), attachmentOf(m), m.chat.id);
+  const delivered = await staffReply(env, m.from, id, textOf(m), attachmentOf(m), { origin: m, reply: await replyOf(env, m) });
   if (delivered) return ack(env, m);
   return send(env, m.chat.id, `⚠️ Ответ сохранён в тикете #${id}, но в чат не доставлен: игрок не запускал бота или заблокировал его. Ответ виден в приложении.`, null,
     m.is_topic_message && { message_thread_id: m.message_thread_id });
@@ -101,7 +103,8 @@ async function onPrivateMessage(env, m, command) {
   }
   if (command) {
     await clearState(env, user.id);
-    return send(env, chatId, 'Привет! Это поддержка Kipyatilnik RP.\n\nПросто напишите, что случилось, — одним сообщением, можно со скриншотом. Ответ придёт сюда же.', null, keyboard(env, user));
+    const you = admin ? `\n\nИгроки видят вас как «${await adminName(env, user)}».` : '';
+    return send(env, chatId, `Привет! Это поддержка Kipyatilnik RP.\n\nПросто напишите, что случилось, — одним сообщением, можно со скриншотом. Ответ придёт сюда же.${you}`, null, keyboard(env, user));
   }
 
   const text = textOf(m);
@@ -112,20 +115,21 @@ async function onPrivateMessage(env, m, command) {
   if (!text.trim() && !attachment) throw new UserError('Отправьте текст, фото, видео или файл.');
 
   const tickets = (await listTickets(env, user.id)).filter(isOpen);
-  let id = replied && await linkedTicket(env, 'player_messages', chatId, replied);
+  const reply = await replyOf(env, m);
+  let id = reply?.ticketId ?? (replied && await linkedTicket(env, 'player_messages', chatId, replied));
   if (id) await playerReopen(env, user, id); // ответ на сообщение закрытого тикета открывает его снова
   else if (state?.step !== 'new') {
     id = (tickets.find((t) => state?.step === 'ticket' && String(t.id) === state.data) ?? tickets[0])?.id;
   }
 
   if (!id) {
-    const ticket = await createTicket(env, user, subjectFrom(text), text, attachment);
+    const ticket = await createTicket(env, user, subjectFrom(text), text, attachment, m);
     await setState(env, user.id, 'ticket', ticket.id);
     const sent = await send(env, chatId, `✅ Тикет #${ticket.id} создан, поддержка его увидит. Ответ придёт сюда.\n\nХотите что-то добавить — просто пишите дальше.`,
       [[{ text: 'Закрыть тикет', callback_data: `close:${ticket.id}` }]]);
     return link(env, 'player_messages', chatId, sent ? [sent.message_id] : [], ticket.id);
   }
-  await playerReply(env, user, id, text, attachment);
+  await playerReply(env, user, id, text, attachment, { origin: m, reply });
   await setState(env, user.id, 'ticket', id);
   // Когда открыт один тикет, хватает реакции; когда несколько — говорим, куда попало сообщение
   const others = tickets.some((t) => t.id !== id);
@@ -282,8 +286,8 @@ async function staffCard(env, id, isPrivate) {
 
 async function threadText(env, ticket, forStaff) {
   const who = (x) => {
-    if (forStaff) return x.staff ? `🛠 ${x.author ?? 'Поддержка'}` : `👤 ${ticket.user_name}`;
-    return x.staff ? '🛠 Поддержка' : '👤 Вы';
+    if (x.staff) return `🛠 ${x.author ?? 'Поддержка'}`;
+    return `👤 ${forStaff ? ticket.user_name : 'Вы'}`;
   };
   const history = (await getMessages(env, ticket.id)).slice(-10)
     .map((x) => `${who(x)}:\n${[x.file && '📎 Вложение', x.text].filter(Boolean).join('\n')}`).join('\n\n');

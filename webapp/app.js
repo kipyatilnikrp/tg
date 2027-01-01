@@ -141,6 +141,16 @@ function createScreen() {
   open('home', home, backLink() ?? '', el('h1', { textContent: 'Новый тикет' }), form);
 }
 
+// Выделенная часть сообщения или null
+function selectedIn(node, full) {
+  const selection = getSelection();
+  if (!selection.rangeCount || selection.isCollapsed) return null;
+  const range = selection.getRangeAt(0);
+  if (!node.contains(range.startContainer) || !node.contains(range.endContainer)) return null;
+  const part = selection.toString().trim();
+  return part && part.length <= 1024 && part !== full && full.includes(part) ? part : null;
+}
+
 // asStaff: админ отвечает от имени поддержки
 async function ticketScreen(id, ready, asStaff = false) {
   const path = `${asStaff ? '/admin' : ''}/tickets/${id}`;
@@ -151,10 +161,53 @@ async function ticketScreen(id, ready, asStaff = false) {
   const text = el('textarea', { rows: 2, maxLength: 2000, required: true, placeholder: asStaff ? 'Ответ игроку' : 'Сообщение' });
   text.setAttribute('aria-label', 'Сообщение');
   const submit = el('button', { className: 'primary', textContent: 'Отправить' });
-  const form = el('form', { className: 'composer', hidden: true }, text, submit);
+  const replyText = el('span');
+  const replyBar = el('div', { className: 'replying', hidden: true }, replyText,
+    el('button', { type: 'button', ariaLabel: 'Отменить ответ', textContent: '✕', onclick: () => setReply(null) }));
+  const form = el('form', { className: 'composer', hidden: true }, replyBar, text, submit);
   const close = el('button', { className: 'plain', textContent: 'Закрыть тикет', hidden: true });
   const current = open('home', home, backLink() ?? '', el('div', { className: 'head' }, title, status), player, thread, form, close);
   let shown = '';
+  let reply = null; // { id, quote } — на что отвечаем
+  const messages = new Map();
+
+  const who = (m) => {
+    if (m.staff) return m.author || 'Поддержка';
+    return asStaff ? 'Игрок' : 'Вы';
+  };
+  const setReply = (next) => {
+    reply = next;
+    replyBar.hidden = !next;
+    if (!next) return;
+    const m = messages.get(next.id);
+    replyText.textContent = `${who(m)}: ${next.quote || m.text || '📎 Вложение'}`;
+    text.focus();
+  };
+  const jump = (target) => {
+    target.scrollIntoView({ block: 'center' });
+    target.classList.add('flash');
+    setTimeout(() => target.classList.remove('flash'), 1200);
+  };
+  const bubble = (m) => {
+    messages.set(m.id, m);
+    const body = el('span', { className: 'text', textContent: m.text });
+    const original = messages.get(m.reply_to);
+    const quoted = original ? el('button', {
+      className: 'quoted', textContent: `${who(original)}: ${m.quote || original.text || '📎 Вложение'}`, onclick: () => jump(original.node),
+    }) : '';
+    let quote = null;
+    const answer = el('button', {
+      className: 'answer', textContent: 'Ответить',
+      // Нажатие снимает выделение, поэтому запоминаем его заранее
+      onpointerdown: () => { quote = selectedIn(body, m.text); },
+      onclick: () => { setReply({ id: m.id, quote }); quote = null; getSelection().removeAllRanges(); },
+    });
+    m.node = el('div', { className: `msg${m.staff ? ' staff' : ''}${Boolean(m.staff) === asStaff ? ' own' : ''}` },
+      el('small', { textContent: `${who(m)} · ${date(m.created_at)}` }), quoted, m.file ? attachment(m.file) : '', body, answer);
+    m.label = () => { answer.textContent = selectedIn(body, m.text) ? 'Ответить на выделенное' : 'Ответить'; };
+    return m.node;
+  };
+  document.onselectionchange = () => { if (current === screen) messages.forEach((m) => m.label()); };
 
   const render = (t) => {
     if (current !== screen) return;
@@ -166,18 +219,13 @@ async function ticketScreen(id, ready, asStaff = false) {
     status.className = `status ${t.status}`;
     status.textContent = STATUS[t.status];
     if (asStaff) player.textContent = `Игрок: ${t.user_name} · id ${t.user_id}`;
-    const who = (m) => {
-      if (asStaff) return m.staff ? m.author || 'Поддержка' : 'Игрок';
-      return m.staff ? 'Поддержка' : 'Вы';
-    };
     // Добавляем только новые сообщения, чтобы не перезагружать вложения и не прерывать видео
     if (!more) thread.replaceChildren();
-    thread.append(...t.messages.slice(thread.children.length).map((m) =>
-      el('div', { className: `msg${m.staff ? ' staff' : ''}${Boolean(m.staff) === asStaff ? ' own' : ''}` },
-        el('small', { textContent: `${who(m)} · ${date(m.created_at)}` }), m.file ? attachment(m.file) : '', m.text)));
+    thread.append(...t.messages.slice(thread.children.length).map(bubble));
     const closed = t.status === 'closed';
     form.hidden = close.hidden = closed;
     form.style.display = closed ? 'none' : '';
+    thread.classList.toggle('closed', closed);
     if (more) scrollTo(0, document.body.scrollHeight);
   };
   const run = async (button, action) => {
@@ -188,7 +236,10 @@ async function ticketScreen(id, ready, asStaff = false) {
   form.style.display = 'none';
   form.onsubmit = async (e) => {
     e.preventDefault();
-    if (await run(submit, () => api(`${path}/messages`, { text: text.value }))) text.value = '';
+    if (await run(submit, () => api(`${path}/messages`, { text: text.value, reply_to: reply?.id, quote: reply?.quote }))) {
+      text.value = '';
+      setReply(null);
+    }
   };
   close.onclick = () => {
     confirmDo('Закрыть тикет? Писать в него больше не получится.', () => run(close, () => api(`${path}/close`, {})));

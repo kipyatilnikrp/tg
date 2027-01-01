@@ -1,5 +1,6 @@
 // Общая логика тикетов: её используют и чат, и мини-апп.
-import { adminChats } from './admins.js';
+import { adminChats, adminName } from './admins.js';
+import { replyFor, resolveReply, saveCopies } from './replies.js';
 import { link, setTopicOpen, toStaffChat } from './staffchat.js';
 import { deliver, send, userName } from './telegram.js';
 
@@ -53,18 +54,22 @@ export async function anyTicket(env, id) {
 
 export async function getMessages(env, id) {
   const { results } = await env.DB.prepare(
-    'SELECT id, staff, text, file, author, created_at FROM messages WHERE ticket_id = ? ORDER BY id',
+    'SELECT id, staff, text, file, author, reply_to, quote, created_at FROM messages WHERE ticket_id = ? ORDER BY id',
   ).bind(id).all();
   return results;
 }
 
-function addMessage(env, ticketId, text, attachment, status, author = null) {
+// Возвращает id сообщения. origin — исходное сообщение Telegram, если писали в чате.
+async function addMessage(env, ticketId, text, attachment, status, { author = null, reply = null, origin = null } = {}) {
   const t = now();
-  return env.DB.batch([
-    env.DB.prepare('INSERT INTO messages (ticket_id, staff, text, file, author, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .bind(ticketId, author ? 1 : 0, text, attachment ? JSON.stringify(attachment.file) : null, author, t),
+  const [{ results }] = await env.DB.batch([
+    env.DB.prepare('INSERT INTO messages (ticket_id, staff, text, file, author, reply_to, quote, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id')
+      .bind(ticketId, author ? 1 : 0, text, attachment ? JSON.stringify(attachment.file) : null, author, reply?.to ?? null, reply?.quote ?? null, t),
     env.DB.prepare('UPDATE tickets SET status = ?, updated_at = ? WHERE id = ?').bind(status, t, ticketId),
   ]);
+  const { id } = results[0];
+  if (origin) await saveCopies(env, origin.chat.id, [origin.message_id], id);
+  return id;
 }
 
 // Тикет, в который попадёт следующее сообщение игрока. Начатые действия (новый тикет, новость) не сбиваем.
@@ -85,28 +90,31 @@ export const staffButtons = (ticket) => [[
   { text: 'Переписка', callback_data: `sview:${ticket.id}` },
 ]];
 
-async function notifyStaff(env, ticket, isNew, text, attachment) {
+async function notifyStaff(env, ticket, isNew, text, attachment, msgId, reply) {
   // Тему не повторяем, если она и есть начало текста
   const subject = text.startsWith(ticket.subject.replace(/…$/, '')) ? '' : `«${ticket.subject}»`;
   const head = [`${isNew ? '🆕 Тикет' : '💬 Тикет'} #${ticket.id} · ${ticket.user_name}`, subject].filter(Boolean).join('\n');
-  const full = `${head}\n\n${text}`.trim();
-  const plain = `${full}\n\n↩️ Ответьте на это сообщение через reply`;
+  const full = (mark) => `${head}\n\n${mark}${text}`.trim();
+  const plain = (mark) => `${full(mark)}\n\n↩️ Ответьте на это сообщение через reply`;
   const admins = await adminChats(env);
   await Promise.all([
     toStaffChat(env, ticket, {
-      topicText: `👤 ${isNew && subject ? `${subject}\n\n` : ''}${text}`.trim(),
+      topicText: (mark) => `👤 ${isNew && subject ? `${subject}\n\n` : ''}${mark}${text}`.trim(),
       plainText: plain,
       attachment,
+      reply,
+      msgId,
       buttons: [[{ text: 'Переписка', callback_data: `sview:${ticket.id}` }, { text: 'Закрыть', callback_data: `sclose:${ticket.id}` }]],
     }),
     ...admins.map(async (chatId) => {
-      const sent = await deliver(env, chatId, full, attachment, staffButtons(ticket));
+      const sent = await deliver(env, chatId, full, attachment, staffButtons(ticket), null, await replyFor(env, chatId, reply));
+      await saveCopies(env, chatId, sent.ids, msgId);
       await link(env, 'staff_messages', chatId, sent.ids, ticket.id);
     }),
   ]);
 }
 
-export async function createTicket(env, user, subject, text, attachment) {
+export async function createTicket(env, user, subject, text, attachment, origin) {
   subject = clean(subject, LIMITS.subject, 'Тема');
   text = clean(text, LIMITS.text, 'Сообщение', Boolean(attachment));
   const t = now();
@@ -118,22 +126,23 @@ export async function createTicket(env, user, subject, text, attachment) {
      RETURNING *`,
   ).bind(user.id, userName(user), subject, t, LIMITS.active).first();
   if (!ticket) throw new UserError(`Можно держать открытыми не больше ${LIMITS.active} тикетов. Закройте решённые.`, 409);
-  await addMessage(env, ticket.id, text, attachment, 'open');
+  const msgId = await addMessage(env, ticket.id, text, attachment, 'open', { origin });
   await setCurrent(env, user.id, ticket.id);
-  await notifyStaff(env, ticket, true, text, attachment);
+  await notifyStaff(env, ticket, true, text, attachment, msgId);
   return ticket;
 }
 
-export async function playerReply(env, user, id, text, attachment) {
+export async function playerReply(env, user, id, text, attachment, { origin, reply } = {}) {
   const ticket = await getTicket(env, id, user.id);
   if (ticket.status === 'closed') throw new UserError('Тикет закрыт. Создайте новый.', 409);
   text = clean(text, LIMITS.text, 'Сообщение', Boolean(attachment));
-  await addMessage(env, id, text, attachment, 'open');
+  const resolved = await resolveReply(env, id, reply);
+  const msgId = await addMessage(env, id, text, attachment, 'open', { origin, reply: resolved });
   await setCurrent(env, user.id, id);
-  await notifyStaff(env, ticket, false, text, attachment);
+  await notifyStaff(env, ticket, false, text, attachment, msgId, resolved);
 }
 
-const staffNote = (env, ticket, text) => toStaffChat(env, ticket, { topicText: text, plainText: `#${ticket.id}: ${text}`, create: false });
+const staffNote = (env, ticket, text) => toStaffChat(env, ticket, { topicText: () => text, plainText: () => `#${ticket.id}: ${text}`, create: false });
 
 export async function playerClose(env, user, id) {
   const ticket = await getTicket(env, id, user.id);
@@ -156,20 +165,23 @@ export async function playerReopen(env, user, id) {
 const setStatus = (env, id, status) =>
   env.DB.prepare('UPDATE tickets SET status = ?, updated_at = ? WHERE id = ?').bind(status, now(), id).run();
 
-// fromChat — чат, где написан ответ: в группу дублируем только то, чего там ещё нет.
+// origin — сообщение сотрудника, если он писал в чате: в группу дублируем только то, чего там ещё нет.
 // Возвращает, дошёл ли ответ игроку в чат.
-export async function staffReply(env, user, id, text, attachment, fromChat) {
+export async function staffReply(env, user, id, text, attachment, { origin, reply } = {}) {
   const ticket = await anyTicket(env, id);
   text = clean(text, LIMITS.text, 'Ответ', Boolean(attachment));
-  await addMessage(env, id, text, attachment, 'answered', userName(user));
+  const author = await adminName(env, user);
+  const resolved = await resolveReply(env, id, reply);
+  const msgId = await addMessage(env, id, text, attachment, 'answered', { author, origin, reply: resolved });
   await setCurrent(env, ticket.user_id, id);
-  const sent = await deliver(env, ticket.user_id, `🛠 Поддержка · тикет #${id}\n\n${text}`.trim(), attachment,
-    [[{ text: '✅ Вопрос решён', callback_data: `close:${id}` }]]);
+  const sent = await deliver(env, ticket.user_id, (mark) => `🛠 ${author} · тикет #${id}\n\n${mark}${text}`.trim(), attachment,
+    [[{ text: '✅ Вопрос решён', callback_data: `close:${id}` }]], null, await replyFor(env, ticket.user_id, resolved));
   await link(env, 'player_messages', ticket.user_id, sent.ids, id);
+  await saveCopies(env, ticket.user_id, sent.ids, msgId);
   if (ticket.status === 'closed') await setTopicOpen(env, ticket, true);
-  if (String(fromChat) !== env.STAFF_CHAT_ID) {
-    const body = `🛠 ${userName(user)}:\n${text}`.trim();
-    await toStaffChat(env, ticket, { topicText: body, plainText: `Тикет #${id}\n${body}`, attachment });
+  if (String(origin?.chat.id) !== env.STAFF_CHAT_ID) {
+    const body = (mark) => `🛠 ${author}:\n${mark}${text}`.trim();
+    await toStaffChat(env, ticket, { topicText: body, plainText: (mark) => `Тикет #${id}\n${body(mark)}`, attachment, reply: resolved, msgId });
   }
   return sent.ok;
 }
@@ -179,7 +191,7 @@ export async function staffClose(env, user, id) {
   if (ticket.status === 'closed') return false;
   await setStatus(env, id, 'closed');
   await send(env, ticket.user_id, `⚪ Поддержка закрыла тикет #${id} «${ticket.subject}».\nЕсли проблема осталась, откройте его снова.`, reopenButton(id));
-  await staffNote(env, ticket, `⚪ ${userName(user)}: тикет закрыт`);
+  await staffNote(env, ticket, `⚪ ${await adminName(env, user)}: тикет закрыт`);
   await setTopicOpen(env, ticket, false);
   return true;
 }

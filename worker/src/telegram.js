@@ -39,16 +39,31 @@ export async function edit(env, message, text, buttons) {
   }
 }
 
-// Текст и вложение одним сообщением, если подпись помещается
-export async function deliver(env, chatId, text, attachment, buttons, extra) {
-  const copy = (caption, markup) => call(env, 'copyMessage', {
-    chat_id: chatId, from_chat_id: attachment.source.chat.id, message_id: attachment.source.message_id, caption, ...markup, ...extra,
-  });
+// Текст и вложение одним сообщением, если подпись помещается.
+// compose(mark) собирает текст; mark — строка с цитатой для случаев, когда настоящий reply невозможен.
+export async function deliver(env, chatId, compose, attachment, buttons, extra, reply) {
+  const post = async (text, options) => {
+    const copy = (caption, more) => call(env, 'copyMessage', {
+      chat_id: chatId, from_chat_id: attachment.source.chat.id, message_id: attachment.source.message_id, caption, ...extra, ...more,
+    });
+    if (attachment && attachment.file.kind !== 'video_note' && text.length <= 1024) return [await copy(text, { ...inline(buttons), ...options })];
+    const first = await call(env, 'sendMessage', { chat_id: chatId, text: fit(text), ...inline(buttons), ...extra, ...options });
+    return attachment && first.ok ? [first, await copy('')] : [first];
+  };
+
+  // От точного варианта к простому: Telegram отклоняет цитату, если не нашёл её в исходном сообщении
+  const attempts = [];
+  if (reply?.messageId) {
+    const target = { message_id: reply.messageId, allow_sending_without_reply: true };
+    if (reply.quote) attempts.push(['', { reply_parameters: { ...target, quote: reply.quote } }]);
+    attempts.push([reply.quote ? reply.mark : '', { reply_parameters: target }]);
+  }
+  attempts.push([reply?.mark ?? '', {}]);
+
   let results;
-  if (attachment && attachment.file.kind !== 'video_note' && text.length <= 1024) results = [await copy(text, inline(buttons))];
-  else {
-    results = [await call(env, 'sendMessage', { chat_id: chatId, text: fit(text), ...inline(buttons), ...extra })];
-    if (attachment && results[0].ok) results.push(await copy(''));
+  for (const [mark, options] of attempts) {
+    results = await post(compose(mark), options);
+    if (results[0].ok || !/quote|repl/i.test(results[0].description)) break;
   }
   return { ok: results[0].ok, error: results[0].description ?? '', ids: results.filter((r) => r.ok).map((r) => r.result.message_id) };
 }

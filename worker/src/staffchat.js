@@ -1,4 +1,5 @@
 // Группа поддержки. Если в ней включены темы, у каждого тикета своя тема; если нет — общая лента с ответами через reply.
+import { replyFor, saveCopies } from './replies.js';
 import { call, deliver, send, tg } from './telegram.js';
 
 const migratedKey = (chatId) => `staff_chat:${chatId}`;
@@ -56,10 +57,11 @@ async function openTopic(env, ticket) {
   return id;
 }
 
-// topicText — короткий вариант для темы (там и так ясно, чей это тикет), plainText — для общей ленты
-export async function toStaffChat(env, ticket, { topicText, plainText, attachment, buttons, create = true }) {
+// Тексты — функции от строки с цитатой, см. deliver. topicText — короткий вариант для темы (там и так ясно, чей это тикет), plainText — для общей ленты
+export async function toStaffChat(env, ticket, { topicText, plainText, attachment, buttons, reply, msgId, create = true }) {
   if (!env.STAFF_CHAT_ID) return;
-  const post = (thread) => deliver(env, env.STAFF_CHAT_ID, thread ? topicText : plainText, attachment, thread ? null : buttons, thread && { message_thread_id: thread });
+  const target = await replyFor(env, env.STAFF_CHAT_ID, reply);
+  const post = (thread) => deliver(env, env.STAFF_CHAT_ID, thread ? topicText : plainText, attachment, thread ? null : buttons, thread && { message_thread_id: thread }, target);
   let thread = topicOf(env, ticket) ?? (create ? await openTopic(env, ticket) : null);
   let sent = await post(thread);
   // Тему удалили вручную: заводим новую
@@ -68,6 +70,7 @@ export async function toStaffChat(env, ticket, { topicText, plainText, attachmen
     sent = await post(thread);
   }
   await link(env, 'staff_messages', env.STAFF_CHAT_ID, sent.ids, ticket.id);
+  if (msgId) await saveCopies(env, env.STAFF_CHAT_ID, sent.ids, msgId);
 }
 
 export async function setTopicOpen(env, ticket, open) {
