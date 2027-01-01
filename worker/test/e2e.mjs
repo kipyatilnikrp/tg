@@ -7,6 +7,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BOT } from '../../webapp/texts.js';
+import { site } from './site-mock.mjs';
 
 const TOKEN = '123:test';
 const STAFF = -100500;
@@ -19,6 +20,7 @@ let groupDown = false; // бота убрали из группы
 const deleted = new Set(); // удалённые темы
 
 const telegram = createServer(async (req, res) => {
+  if (site.handle(req, res)) return;
   if (req.url.startsWith('/file/')) return res.end('0123456789');
   let raw = '';
   for await (const chunk of req) raw += chunk;
@@ -37,7 +39,8 @@ await new Promise((r) => telegram.listen(8798, '127.0.0.1', r));
 
 execSync(`npx wrangler d1 migrations apply DB --local --persist-to "${state}"`, { stdio: 'pipe', env: { ...process.env, CI: '1' } });
 const dev = spawn('node', ['node_modules/wrangler/bin/wrangler.js', 'dev', '--port', PORT, '--persist-to', state,
-  '--var', `BOT_TOKEN:${TOKEN}`, '--var', `STAFF_CHAT_ID:${STAFF}`, '--var', 'ADMINS:77, @Boss', '--var', 'TG_API:http://127.0.0.1:8798'],
+  '--var', `BOT_TOKEN:${TOKEN}`, '--var', `STAFF_CHAT_ID:${STAFF}`, '--var', 'ADMINS:77, @Boss', '--var', 'TG_API:http://127.0.0.1:8798',
+  '--var', 'GH_API:http://127.0.0.1:8798/gh', '--var', 'SITE_URL:http://127.0.0.1:8798/site/', '--var', 'SITE_TOKEN:key', '--var', 'NEWS_CACHE:0'],
 { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, CI: '1' } });
 let log = '';
 dev.stdout.on('data', (d) => { log += d; });
@@ -173,20 +176,68 @@ try {
   await say(77, 'По кнопке');
   assert.deepEqual((await api(one, `/tickets/${id}`)).data.messages.slice(-2).map((m) => [m.staff, m.text]), [[1, 'Из лички'], [1, 'По кнопке']]);
 
-  // Новости: из чата с фото, из приложения, удаление; игрок публиковать не может
+  // Новости: с сайта и из канала, отложенные скрыты, разметка превращается в текст
+  let feed = (await api('', '/news')).data;
+  assert.deepEqual(feed.map((n) => [n.text, n.own]), [
+    ['С сайта', true],
+    ['Канал & <b>\nчат https://t.me/x тут (https://e.com/?a=1&b=2) @nick', false],
+  ]);
+  assert.equal(feed[1].link, 'https://t.me/kanal/5');
+  const old = await fetch(feed[0].images[0]);
+  assert.deepEqual([old.status, old.headers.get('content-type'), await old.text()], [200, 'image/jpeg', 'old']);
+  assert.equal((await fetch(feed[0].images[0], { headers: { range: 'bytes=0-1' } })).status, 206);
+  for (const path of ['posts/later.jpg', 'posts.json', 'posts/none.jpg', 'posts/..%2fposts.json', '../posts.json']) {
+    assert.equal((await fetch(`${base}/news/${path}`)).status, 404, path);
+  }
+
+  // Из чата: фото, затем альбом. Игрок публиковать не может
   await say(77, '/news');
-  await say(77, 'Обновление');
-  await say(77, undefined, { photo: [{ file_id: 'n' }], caption: 'Текст' });
+  await say(77, undefined, { photo: [{ file_id: 'n' }], caption: 'Обновление' });
+  assert.match(last(77).text, like('newsPublished'));
   await say(1, '/news');
   await say(1, BOT.keyNews);
   await press(1, 'news');
-  let feed = (await api('', '/news')).data;
-  assert.deepEqual(feed.map((n) => [n.title, n.text, n.file.type]), [['Обновление', 'Текст', 'image']]);
-  feed = (await api(boss, '/admin/news', { title: 'Вторая', text: 'Ещё' })).data;
-  assert.equal(feed.length, 2);
-  assert.equal((await api(boss, `/admin/news/${feed[0].id}/delete`, {})).data.length, 1);
-  await press(1, `ndel:${feed[1].id}`);
-  assert.equal((await api('', '/news')).data.length, 1);
+  assert.equal(site.posts()[0].text, 'Обновление');
+  assert.equal(site.files().get(site.posts()[0].images[0]).toString(), '0123456789');
+  await say(77, BOT.keyNews);
+  await say(77, undefined, { photo: [{ file_id: 'a' }], caption: 'Альбом', media_group_id: 'g' });
+  await say(77, undefined, { photo: [{ file_id: 'b' }], media_group_id: 'g' });
+  await say(77, undefined, { video: { file_id: 'v', mime_type: 'video/mp4' }, media_group_id: 'g' });
+  assert.equal(site.posts()[0].images.length, 2);
+  assert.match(site.posts()[0].video, /\.mp4$/);
+  await say(77, '/news');
+  await say(77, undefined, { document: { file_id: 'd', mime_type: 'text/html' }, caption: 'x' });
+  assert.match(last(77).text, like('errorNewsFile'));
+  await press(77, 'cancel');
+
+  // Из приложения: фото сразу видно, хотя сайт ещё не обновился; чужой коммит между чтением и записью не теряется
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]).toString('base64');
+  site.raceOnce({ id: 5, date: '2026-01-05T00:00:00Z', text: 'Из админки сайта', images: [] });
+  feed = (await api(boss, '/admin/news', { text: 'Два фото', photos: [jpeg, jpeg] })).data;
+  assert.deepEqual([feed[0].text, feed[0].images.length], ['Два фото', 2]);
+  assert.ok(feed.some((n) => n.text === 'Из админки сайта'));
+  assert.equal(Buffer.from(await (await fetch(feed[0].images[1])).arrayBuffer()).toString('base64'), jpeg);
+  for (const bad of [{ text: '' }, { text: 'x', photos: ['PHN2Zz4='] }, { text: 'x', photos: [`${jpeg}","x":"`] }, { text: 'x', photos: 'x' }, { text: 'x', photos: Array(6).fill(jpeg) }]) {
+    assert.equal((await api(boss, '/admin/news', bad)).status, 400);
+  }
+
+  // Удаление убирает и файлы; пост канала отсюда не удалить
+  const gone = site.posts()[0];
+  const count = site.posts().length;
+  await press(1, `ndel:${gone.id}`);
+  assert.equal(site.posts().length, count);
+  assert.equal((await api(boss, `/admin/news/${gone.id}/delete`, {})).status, 200);
+  assert.equal(site.posts().length, count - 1);
+  assert.ok(gone.images.every((p) => !site.files().has(p)));
+  assert.equal((await api(boss, `/admin/news/${gone.id}/delete`, {})).status, 404);
+  assert.equal((await api(boss, '/admin/news/50/delete', {})).status, 404);
+  await press(77, `ndel:${site.posts()[0].id}`);
+  assert.match(last(77).text, like('newsDeleted'));
+  // Ключ отозван: понятная ошибка, новости остаются видны
+  site.revoke();
+  const refused = await api(boss, '/admin/news', { text: 'x' });
+  assert.deepEqual([refused.status, refused.data.error], [502, BOT.errorSiteKey]);
+  assert.ok((await api('', '/news')).data.length > 0);
   await api(one, `/tickets/${id}/messages`, { text: 'ок' });
 
   // Чужой тикет недоступен ни там, ни там

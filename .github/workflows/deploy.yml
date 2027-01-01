@@ -25,6 +25,7 @@ jobs:
       BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
       STAFF_CHAT_ID: ${{ vars.STAFF_CHAT_ID }}
       ADMINS: ${{ secrets.ADMINS }}
+      SITE_TOKEN: ${{ secrets.SITE_TOKEN }}
       WEBAPP_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
     steps:
       - uses: actions/checkout@v4
@@ -63,6 +64,11 @@ jobs:
           npx wrangler d1 migrations apply DB --remote
           npx wrangler deploy --var "WEBAPP_URL:$WEBAPP_URL" --var "STAFF_CHAT_ID:$STAFF_CHAT_ID" --var "ADMINS:$ADMINS" | tee /tmp/deploy.log
           printf '%s' "$BOT_TOKEN" | npx wrangler secret put BOT_TOKEN
+          if [ -n "$SITE_TOKEN" ]; then
+            printf '%s' "$SITE_TOKEN" | npx wrangler secret put SITE_TOKEN
+          else
+            echo "::warning::Секрет SITE_TOKEN не задан: новости сайта видны, но публиковать их отсюда нельзя. См. README."
+          fi
           API_URL=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' /tmp/deploy.log | head -1)
           echo "window.API_URL = '$API_URL';" > ../webapp/config.js
           echo "API_URL=$API_URL" >> "$GITHUB_ENV"

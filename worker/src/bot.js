@@ -1,6 +1,6 @@
 import { adminName, isAdmin, rememberAdmin } from './admins.js';
 import { extractFile } from './files.js';
-import { NEWS_LIMITS, addNews, deleteNews } from './news.js';
+import { addNews, addToNews, deleteNews, mediaFromChat } from './news.js';
 import { getNick, setNick, titleOf } from './players.js';
 import { replyOf } from './replies.js';
 import { safeQuoteLines } from './sanitize.js';
@@ -137,8 +137,8 @@ async function onPrivateMessage(env, m, command) {
   if (button === 'list') return send(env, chatId, ...await playerList(env, user));
   if (button === 'staff' && admin) return send(env, chatId, ...await staffList(env));
   if (button === 'news' && admin) {
-    await setState(env, user.id, 'news_title');
-    return send(env, chatId, tx('askNewsTitle'), cancel);
+    await setState(env, user.id, 'news');
+    return send(env, chatId, tx('askNews'), cancel);
   }
   if (command) {
     await clearState(env, user.id);
@@ -206,19 +206,20 @@ async function onAdminStep(env, m, state, text, attachment) {
       await clearState(env, user.id);
       return false;
     }
-    case 'news_title':
-      if (!m.text?.trim() || m.text.trim().length > NEWS_LIMITS.title) {
-        await send(env, m.chat.id, tx('newsTitleInvalid', { max: NEWS_LIMITS.title }), cancel);
+    case 'news': {
+      const id = await addNews(env, text, await mediaFromChat(env, attachment?.file));
+      await (m.media_group_id ? setState(env, user.id, 'news_album', `${m.media_group_id}:${id}`) : clearState(env, user.id));
+      await send(env, m.chat.id, tx('newsPublished'), [[{ text: tx('btnDeleteNews'), callback_data: `ndel:${id}`, style: 'danger' }]]);
+      return true;
+    }
+    case 'news_album': {
+      const [group, id] = state.data.split(':');
+      if (group === m.media_group_id) {
+        await addToNews(env, Number(id), await mediaFromChat(env, attachment?.file));
         return true;
       }
-      await setState(env, user.id, 'news_text', m.text.trim());
-      await send(env, m.chat.id, tx('askNewsText'), cancel);
-      return true;
-    case 'news_text': {
-      const item = await addNews(env, state.data, text, attachment?.file);
       await clearState(env, user.id);
-      await send(env, m.chat.id, tx('newsPublished', { title: item.title }), [[{ text: tx('btnDeleteNews'), callback_data: `ndel:${item.id}`, style: 'danger' }]]);
-      return true;
+      return false;
     }
   }
   return false;

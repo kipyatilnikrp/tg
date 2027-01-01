@@ -2,7 +2,7 @@ import { isAdmin, rememberAdmin } from './admins.js';
 import { safeEqual, verifyInitData, webhookSecret } from './auth.js';
 import { handleUpdate } from './bot.js';
 import { fileView, serveFile } from './files.js';
-import { addNews, deleteNews, listNews } from './news.js';
+import { addNews, deleteNews, listNews, photosFromApp, serveNewsFile } from './news.js';
 import { getNick, saveUsername, setNick } from './players.js';
 import { tx } from './texts.js';
 import { withStaffChat } from './staffchat.js';
@@ -24,6 +24,8 @@ export default {
     }
 
     if (pathname.startsWith('/files/') && request.method === 'GET' && env.BOT_TOKEN) return serveFile(request, env, url);
+
+    if (pathname.startsWith('/news/') && request.method === 'GET') return serveNewsFile(request, env, pathname.slice(6));
 
     if (pathname.startsWith('/api/')) {
       const cors = {
@@ -47,18 +49,15 @@ export default {
 
 async function api(request, env, { pathname, origin }) {
   const post = request.method === 'POST';
-  const body = async () => {
-    // Самое длинное законное сообщение занимает в разы меньше
-    if (Number(request.headers.get('content-length')) > 64 * 1024) throw new UserError(tx('errorBadRequest'), 413);
+  // Самое длинное законное сообщение занимает в разы меньше 64 КБ, больше нужно только новостям с фото
+  const body = async (limit = 64 * 1024) => {
+    if (Number(request.headers.get('content-length')) > limit) throw new UserError(tx('errorBadRequest'), 413);
     const data = await request.json().catch(() => null);
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new UserError(tx('errorBadRequest'));
     return data;
   };
-  const allNews = async () => Promise.all((await listNews(env)).map(async ({ file, ...item }) =>
-    ({ ...item, file: await fileView(env, origin, 'news', item.id, file) })));
-
   // Новости открыты всем
-  if (pathname === '/api/news' && !post) return allNews();
+  if (pathname === '/api/news' && !post) return listNews(env, origin);
 
   const initData = (request.headers.get('authorization') ?? '').replace(/^tma /, '');
   const user = env.BOT_TOKEN && await verifyInitData(initData, env.BOT_TOKEN);
@@ -79,10 +78,10 @@ async function api(request, env, { pathname, origin }) {
   if (newsRoute && post) {
     if (newsRoute[1]) await deleteNews(env, Number(newsRoute[1]));
     else {
-      const data = await body();
-      await addNews(env, data.title, data.text);
+      const data = await body(12 * 1024 * 1024);
+      await addNews(env, data.text, photosFromApp(data.photos));
     }
-    return allNews();
+    return listNews(env, origin);
   }
 
   const route = pathname.match(/^\/api\/(?:admin\/)?tickets(?:\/(\d{1,15})(?:\/(messages|close))?)?$/);
@@ -94,7 +93,7 @@ async function api(request, env, { pathname, origin }) {
     const ticket = isAdminRoute ? await anyTicket(env, ticketId) : await getTicket(env, ticketId, user.id);
     const messages = await Promise.all((await getMessages(env, ticketId)).map(async ({ file, ...m }) => ({
       ...m,
-      file: await fileView(env, origin, 'messages', m.id, file),
+      file: await fileView(env, origin, m.id, file),
     })));
     return {
       id: ticketId, subject: ticket.subject, nick: ticket.nick, status: ticket.status, messages,

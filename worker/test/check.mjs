@@ -54,7 +54,7 @@ for (const [key, value] of Object.entries(BOT)) {
 for (const file of server) {
   for (const [sql] of read(file).matchAll(/prepare\(\s*`[^`]*`/g)) {
     for (const [part] of sql.matchAll(/\$\{[^}]*\}/g)) {
-      if (part !== '${linkTable(table)}' && part !== '${match[2]}') problems.push(`${file}: подстановка в SQL ${part}`);
+      if (part !== '${linkTable(table)}') problems.push(`${file}: подстановка в SQL ${part}`);
     }
   }
   if (/prepare\([^`'"\s]|prepare\((['"]).*\1\s*\+/.test(read(file))) problems.push(`${file}: SQL собирается из частей`);

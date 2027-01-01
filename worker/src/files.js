@@ -24,24 +24,24 @@ export function extractFile(m) {
 const sign = (env, path, exp) => hmacHex(env.BOT_TOKEN, `file:${path}:${exp}`);
 
 // Временная подписанная ссылка: теги <img> и <video> не умеют передавать заголовок авторизации
-export async function fileView(env, origin, table, id, raw) {
+export async function fileView(env, origin, id, raw) {
   if (!raw) return null;
   const file = JSON.parse(raw);
   const view = { type: INLINE.test(file.mime) ? file.mime.split('/')[0] : 'file', name: safeLine(file.name ?? '') || tx('fileNoName') };
   if (file.size > MAX) return { ...view, type: 'big' };
   const exp = (Math.floor(Date.now() / 3600000) + 2) * 3600;
-  const path = `${table}/${id}`;
+  const path = `messages/${id}`;
   return { ...view, url: `${origin}/files/${path}?e=${exp}&s=${await sign(env, path, exp)}` };
 }
 
 export async function serveFile(request, env, url) {
-  const match = url.pathname.match(/^\/files\/((messages|news)\/(\d{1,15}))$/);
+  const match = url.pathname.match(/^\/files\/(messages\/(\d{1,15}))$/);
   const exp = Number(url.searchParams.get('e'));
   if (!match || !(exp > Date.now() / 1000)
     || !safeEqual(url.searchParams.get('s') ?? '', await sign(env, match[1], exp))) {
     return new Response('Forbidden', { status: 403 });
   }
-  const row = await env.DB.prepare(`SELECT file FROM ${match[2]} WHERE id = ?`).bind(Number(match[3])).first();
+  const row = await env.DB.prepare('SELECT file FROM messages WHERE id = ?').bind(Number(match[2])).first();
   if (!row?.file) return new Response('Not found', { status: 404 });
   const file = JSON.parse(row.file);
   const info = await tg(env, 'getFile', { file_id: file.id });

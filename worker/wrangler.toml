@@ -1,6 +1,7 @@
 name = "tg-bot"
 main = "src/index.js"
 compatibility_date = "2026-01-01"
+compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 
 [vars]
@@ -8,6 +9,12 @@ TG_API = "https://api.telegram.org"
 WEBAPP_URL = "https://kipyatilnikrp.github.io/tg/"
 STAFF_CHAT_ID = ""
 ADMINS = ""
+# Новости хранятся в репозитории сайта, ключ к нему — секрет SITE_TOKEN
+SITE_REPO = "kipyatilnikrp/site"
+SITE_URL = "https://kipyatilnikrp.github.io/site/"
+GH_API = "https://api.github.com"
+# Сколько секунд помнить список новостей
+NEWS_CACHE = "20"
 
 [[d1_databases]]
 binding = "DB"

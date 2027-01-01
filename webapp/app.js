@@ -84,9 +84,20 @@ function attachment(file) {
   if (file.type === 'audio') return el('audio', { src: file.url, controls: true, preload: 'metadata' });
   return el('button', {
     className: 'file', textContent: tx('fileName', { name: file.name }),
-    onclick: () => (app?.initData ? app.openLink(file.url) : window.open(file.url, '_blank', 'noopener')),
+    onclick: () => openUrl(file.url),
   });
 }
+
+const openUrl = (url) => {
+  if (!app?.initData) window.open(url, '_blank', 'noopener');
+  else if (url.startsWith('https://t.me/')) app.openTelegramLink(url);
+  else app.openLink(url);
+};
+
+// Обычный текст, в котором адреса становятся ссылками
+const withLinks = (text) => text.split(/(https?:\/\/[^\s<>"]*[^\s<>"().,!?:;])/).map((part, i) => (i % 2
+  ? el('a', { href: part, textContent: part, onclick: (e) => { e.preventDefault(); openUrl(part); } })
+  : part));
 
 function lightbox(url) {
   const dialog = el('dialog', { onclick: () => dialog.close(), onclose: () => dialog.remove() }, el('img', { src: url, alt: tx('file') }));
@@ -312,13 +323,14 @@ async function news() {
     if (current !== screen) return;
     list.replaceChildren(...(items.length ? items.map((n) => el('article', {},
       el('small', { className: 'muted', textContent: date(n.created_at) }),
-      el('h2', { textContent: n.title }),
-      n.file ? attachment(n.file) : '',
-      el('p', { textContent: n.text }),
-      admin ? el('button', { className: 'plain', textContent: tx('deleteNews'), onclick: () => remove(n) }) : ''))
+      ...n.images.map((url) => attachment({ type: 'image', url })),
+      n.video ? attachment({ type: 'video', url: n.video }) : '',
+      n.text ? el('p', {}, ...withLinks(n.text)) : '',
+      n.link ? el('button', { className: 'plain', textContent: tx('watchInTelegram'), onclick: () => openUrl(n.link) }) : '',
+      admin && n.own ? el('button', { className: 'plain', textContent: tx('deleteNews'), onclick: () => remove(n) }) : ''))
       : [el('p', { className: 'muted', textContent: tx('noNews') })]));
   };
-  const remove = (n) => confirmDo(tx('deleteNewsQuestion', { title: n.title }), async () => {
+  const remove = (n) => confirmDo(tx('deleteNewsQuestion'), async () => {
     try { render(await api(`/admin/news/${n.id}/delete`, {})); } catch (e) { toast(e.message); }
   });
   try {
@@ -328,23 +340,66 @@ async function news() {
   }
 }
 
+const MAX_PHOTOS = 5;
+
+// Уменьшает фото до 1600 px и возвращает JPEG в base64
+async function shrink(file) {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+  const canvas = el('canvas', { width: Math.round(bitmap.width * scale), height: Math.round(bitmap.height * scale) });
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff'; // JPEG не умеет прозрачность
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  return canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
+}
+
 function newsForm() {
-  const title = el('input', { maxLength: 100, required: true });
-  const text = el('textarea', { maxLength: 3500, required: true, rows: 8 });
-  const submit = el('button', { className: 'primary', textContent: tx('publish') });
-  const form = el('form', {}, el('label', {}, tx('newsTitleLabel'), title), el('label', {}, tx('newsTextLabel'), text), submit,
+  const photos = []; // base64
+  const text = el('textarea', { maxLength: 3500, rows: 8 });
+  const shown = el('div', { className: 'photos' });
+  const input = el('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
+  const add = el('button', { type: 'button', className: 'plain', textContent: tx('addPhotos'), onclick: () => input.click() });
+  const submit = el('button', { className: 'primary', textContent: tx('publish'), disabled: true });
+  const form = el('form', {}, el('label', {}, tx('newsTextLabel'), text), shown, input, add, submit,
     el('p', { className: 'muted', textContent: tx('newsHint') }));
   const current = open('news', news, backLink() ?? '', el('h1', { textContent: tx('newNewsTitle') }), form);
+
+  const update = () => {
+    submit.disabled = !text.value.trim() && !photos.length;
+    add.hidden = photos.length >= MAX_PHOTOS;
+  };
+  text.oninput = update;
+  input.onchange = async () => {
+    const files = [...input.files];
+    input.value = ''; // иначе то же фото нельзя выбрать снова
+    for (const file of files) {
+      if (photos.length >= MAX_PHOTOS) { toast(tx('tooManyPhotos', { max: MAX_PHOTOS })); break; }
+      let photo;
+      try { photo = { data: await shrink(file) }; } catch { toast(tx('badPhoto')); continue; }
+      photos.push(photo);
+      const url = URL.createObjectURL(file);
+      const item = el('button', {
+        type: 'button', ariaLabel: tx('removePhoto'), title: tx('removePhoto'),
+        onclick: () => { photos.splice(photos.indexOf(photo), 1); item.remove(); update(); },
+      }, el('img', { src: url, alt: '', onload: () => URL.revokeObjectURL(url) }));
+      shown.append(item);
+      update();
+    }
+  };
   form.onsubmit = async (e) => {
     e.preventDefault();
     submit.disabled = true;
+    submit.textContent = tx('publishing');
     try {
-      await api('/admin/news', { title: title.value, text: text.value });
+      await api('/admin/news', { text: text.value, photos: photos.map((p) => p.data) });
       if (current === screen) news();
     } catch (err) {
       toast(err.message);
     }
-    submit.disabled = false;
+    submit.textContent = tx('publish');
+    update();
   };
 }
 
