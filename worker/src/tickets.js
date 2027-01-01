@@ -1,5 +1,6 @@
 // Общая логика тикетов: её используют и чат, и мини-апп.
 import { adminChats, adminName } from './admins.js';
+import { getNick, titleOf } from './players.js';
 import { replyFor, resolveReply, saveCopies } from './replies.js';
 import { link, setTopicOpen, toStaffChat } from './staffchat.js';
 import { deliver, send, userName } from './telegram.js';
@@ -33,7 +34,8 @@ export async function listTickets(env, userId) {
 // Для админов: сначала те, что ждут ответа
 export async function listAllTickets(env, limit = 100) {
   const { results } = await env.DB.prepare(
-    `SELECT id, subject, status, updated_at, user_name FROM tickets
+    `SELECT t.id, t.subject, t.status, t.updated_at, t.user_name, p.nick
+     FROM tickets t LEFT JOIN players p ON p.user_id = t.user_id
      ORDER BY CASE status WHEN 'open' THEN 0 WHEN 'answered' THEN 1 ELSE 2 END, updated_at DESC, id DESC LIMIT ?`,
   ).bind(limit).all();
   return results;
@@ -47,7 +49,7 @@ export async function getTicket(env, id, userId) {
 
 // Без проверки владельца: вызывать только для поддержки
 export async function anyTicket(env, id) {
-  const ticket = await env.DB.prepare('SELECT * FROM tickets WHERE id = ?').bind(id).first();
+  const ticket = await env.DB.prepare('SELECT t.*, p.nick FROM tickets t LEFT JOIN players p ON p.user_id = t.user_id WHERE t.id = ?').bind(id).first();
   if (!ticket) throw new UserError('Тикет не найден', 404);
   return ticket;
 }
@@ -91,15 +93,15 @@ export const staffButtons = (ticket) => [[
 ]];
 
 async function notifyStaff(env, ticket, isNew, text, attachment, msgId, reply) {
-  // Тему не повторяем, если она и есть начало текста
-  const subject = text.startsWith(ticket.subject.replace(/…$/, '')) ? '' : `«${ticket.subject}»`;
-  const head = [`${isNew ? '🆕 Тикет' : '💬 Тикет'} #${ticket.id} · ${ticket.user_name}`, subject].filter(Boolean).join('\n');
-  const full = (mark) => `${head}\n\n${mark}${text}`.trim();
+  const head = `${isNew ? '🆕 Тикет' : '💬 Тикет'} #${ticket.id}\n${titleOf(ticket)}\nTelegram: ${ticket.user_name}`;
+  // Короткое обращение целиком уже стоит в заголовке
+  const isSubject = isNew && text === ticket.subject;
+  const full = (mark) => `${head}\n\n${mark}${isSubject ? '' : text}`.trim();
   const plain = (mark) => `${full(mark)}\n\n↩️ Ответьте на это сообщение через reply`;
   const admins = await adminChats(env);
   await Promise.all([
     toStaffChat(env, ticket, {
-      topicText: (mark) => `👤 ${isNew && subject ? `${subject}\n\n` : ''}${mark}${text}`.trim(),
+      topicText: (mark) => `👤 ${mark}${text}`.trim(),
       plainText: plain,
       attachment,
       reply,
@@ -117,6 +119,8 @@ async function notifyStaff(env, ticket, isNew, text, attachment, msgId, reply) {
 export async function createTicket(env, user, subject, text, attachment, origin) {
   subject = clean(subject, LIMITS.subject, 'Тема');
   text = clean(text, LIMITS.text, 'Сообщение', Boolean(attachment));
+  const nick = await getNick(env, user.id);
+  if (!nick) throw new UserError('Сначала укажите свой ник в игре.', 409);
   const t = now();
   // Лимит проверяется в самом INSERT, чтобы его нельзя было обойти параллельными запросами
   const ticket = await env.DB.prepare(
@@ -126,6 +130,7 @@ export async function createTicket(env, user, subject, text, attachment, origin)
      RETURNING *`,
   ).bind(user.id, userName(user), subject, t, LIMITS.active).first();
   if (!ticket) throw new UserError(`Можно держать открытыми не больше ${LIMITS.active} тикетов. Закройте решённые.`, 409);
+  ticket.nick = nick;
   const msgId = await addMessage(env, ticket.id, text, attachment, 'open', { origin });
   await setCurrent(env, user.id, ticket.id);
   await notifyStaff(env, ticket, true, text, attachment, msgId);

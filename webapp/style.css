@@ -26,6 +26,8 @@ h2 { font-size: 18px; }
 @keyframes heat { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 @media (prefers-reduced-motion: reduce) { .coil path { animation: none; } }
 
+.nick { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; min-height: 44px; align-items: center; color: var(--muted); text-align: left; }
+.nick span { overflow-wrap: anywhere; }
 .primary { background: var(--heat); color: var(--heat-ink); font-weight: 700; padding: 14px 18px; border-radius: 12px; width: 100%; }
 .primary:disabled { opacity: .5; }
 .plain { color: var(--muted); padding: 10px; min-height: 44px; }

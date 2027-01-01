@@ -1,4 +1,5 @@
 // Группа поддержки. Если в ней включены темы, у каждого тикета своя тема; если нет — общая лента с ответами через reply.
+import { titleOf } from './players.js';
 import { replyFor, saveCopies } from './replies.js';
 import { call, deliver, send, tg } from './telegram.js';
 
@@ -40,9 +41,11 @@ export async function ticketByTopic(env, m) {
 
 const topicOf = (env, ticket) => (ticket.topic_chat === env.STAFF_CHAT_ID ? ticket.topic_id : null);
 
+const topicName = (ticket) => `${titleOf(ticket).slice(0, 115)} #${ticket.id}`;
+
 // null — в группе нет тем или у бота нет права ими управлять
 async function openTopic(env, ticket) {
-  const topic = await tg(env, 'createForumTopic', { chat_id: env.STAFF_CHAT_ID, name: `#${ticket.id} ${ticket.subject}`.slice(0, 128) });
+  const topic = await tg(env, 'createForumTopic', { chat_id: env.STAFF_CHAT_ID, name: topicName(ticket) });
   if (!topic) return null;
   const id = topic.message_thread_id;
   await env.DB.prepare('UPDATE tickets SET topic_id = ?, topic_chat = ? WHERE id = ?').bind(id, env.STAFF_CHAT_ID, ticket.id).run();
@@ -50,7 +53,7 @@ async function openTopic(env, ticket) {
   await send(
     env,
     env.STAFF_CHAT_ID,
-    `🎫 Тикет #${ticket.id}\nИгрок: ${ticket.user_name}\nID: ${ticket.user_id}\n\nПишите прямо сюда — игрок получит всё, что вы отправите.\nЗаметка для своих: начните сообщение с //`,
+    `🎫 Тикет #${ticket.id}\n${titleOf(ticket)}\n\nTelegram: ${ticket.user_name}\nID: ${ticket.user_id}\n\nПишите прямо сюда — игрок получит всё, что вы отправите.\nЗаметка для своих: начните сообщение с //`,
     [[{ text: 'Вся переписка', callback_data: `sview:${ticket.id}` }, { text: 'Закрыть тикет', callback_data: `sclose:${ticket.id}`, style: 'danger' }]],
     { message_thread_id: id },
   );
@@ -76,6 +79,14 @@ export async function toStaffChat(env, ticket, { topicText, plainText, attachmen
 export async function setTopicOpen(env, ticket, open) {
   const thread = topicOf(env, ticket);
   if (thread) await tg(env, open ? 'reopenForumTopic' : 'closeForumTopic', { chat_id: env.STAFF_CHAT_ID, message_thread_id: thread });
+}
+
+// Игрок сменил ник
+export async function renameTopic(env, ticket, oldNick) {
+  const thread = topicOf(env, ticket);
+  if (!thread) return;
+  await tg(env, 'editForumTopic', { chat_id: env.STAFF_CHAT_ID, message_thread_id: thread, name: topicName(ticket) });
+  if (oldNick) await send(env, env.STAFF_CHAT_ID, `👤 Игрок сменил ник: ${oldNick} → ${ticket.nick}`, null, { message_thread_id: thread });
 }
 
 // Ответ на /id в группе: сразу говорит, чего не хватает для тем

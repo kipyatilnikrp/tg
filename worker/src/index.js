@@ -3,6 +3,7 @@ import { safeEqual, verifyInitData, webhookSecret } from './auth.js';
 import { handleUpdate } from './bot.js';
 import { fileView, serveFile } from './files.js';
 import { addNews, deleteNews, listNews } from './news.js';
+import { getNick, setNick } from './players.js';
 import { withStaffChat } from './staffchat.js';
 import {
   UserError, anyTicket, createTicket, getMessages, getTicket, listAllTickets, listTickets,
@@ -63,8 +64,9 @@ async function api(request, env, { pathname, origin }) {
 
   if (pathname === '/api/me' && !post) {
     if (admin) await rememberAdmin(env, user);
-    return { admin };
+    return { admin, nick: await getNick(env, user.id) };
   }
+  if (pathname === '/api/nick' && post) return { nick: await setNick(env, user.id, (await body()).nick) };
 
   const isAdminRoute = pathname.startsWith('/api/admin/');
   if (isAdminRoute && !admin) throw new UserError('Нет доступа', 403);
@@ -91,7 +93,7 @@ async function api(request, env, { pathname, origin }) {
       file: await fileView(env, origin, 'messages', m.id, file),
     })));
     return {
-      id: ticketId, subject: ticket.subject, status: ticket.status, messages,
+      id: ticketId, subject: ticket.subject, nick: ticket.nick, status: ticket.status, messages,
       ...(isAdminRoute && { user_name: ticket.user_name, user_id: ticket.user_id }),
     };
   };

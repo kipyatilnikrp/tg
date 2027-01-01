@@ -75,7 +75,7 @@ jobs:
           }
           # max_connections 1: сообщения обрабатываются по порядку, альбом не создаёт несколько тикетов
           call setWebhook "$(jq -n --arg u "$API_URL/webhook" --arg s "$SECRET" '{url: $u, secret_token: $s, max_connections: 1, allowed_updates: ["message", "callback_query"]}')"
-          call setMyCommands '{"commands":[{"command":"start","description":"Написать в поддержку"},{"command":"new","description":"Новый тикет"},{"command":"tickets","description":"Мои тикеты"}],"scope":{"type":"all_private_chats"}}'
+          call setMyCommands '{"commands":[{"command":"start","description":"Написать в поддержку"},{"command":"new","description":"Новый тикет"},{"command":"tickets","description":"Мои тикеты"},{"command":"nick","description":"Сменить ник"}],"scope":{"type":"all_private_chats"}}'
           call setChatMenuButton "$(jq -n --arg u "$WEBAPP_URL" '{menu_button: {type: "web_app", text: "Открыть", web_app: {url: $u}}}')"
 
       - uses: actions/upload-pages-artifact@v3

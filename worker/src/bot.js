@@ -1,6 +1,7 @@
 import { adminName, isAdmin, rememberAdmin } from './admins.js';
 import { extractFile } from './files.js';
 import { NEWS_LIMITS, addNews, deleteNews } from './news.js';
+import { getNick, setNick, titleOf } from './players.js';
 import { replyOf } from './replies.js';
 import { describeStaffChat, isStaffChat, link, linkedTicket, saveMigration, ticketByTopic } from './staffchat.js';
 import { ack, edit, send, tg } from './telegram.js';
@@ -10,11 +11,11 @@ import {
 } from './tickets.js';
 
 // Постоянные кнопки под полем ввода
-const KEY = { new: '➕ Новый тикет', list: '🎫 Мои тикеты', staff: '🛠 Тикеты игроков', news: '📰 Добавить новость' };
-const COMMANDS = { new: 'new', tickets: 'list', admin: 'staff', news: 'news' };
+const KEY = { new: '➕ Новый тикет', list: '🎫 Мои тикеты', nick: '👤 Мой ник', staff: '🛠 Тикеты игроков', news: '📰 Добавить новость' };
+const COMMANDS = { new: 'new', tickets: 'list', nick: 'nick', admin: 'staff', news: 'news' };
 const keyboard = (env, user) => ({
   reply_markup: {
-    keyboard: [[{ text: KEY.new }, { text: KEY.list }], ...(isAdmin(env, user) ? [[{ text: KEY.staff }, { text: KEY.news }]] : [])],
+    keyboard: [[{ text: KEY.new }, { text: KEY.list }], [{ text: KEY.nick }], ...(isAdmin(env, user) ? [[{ text: KEY.staff }, { text: KEY.news }]] : [])],
     resize_keyboard: true,
     is_persistent: true,
     input_field_placeholder: 'Опишите проблему…',
@@ -45,6 +46,31 @@ export async function handleUpdate(env, update) {
         m.is_topic_message && { message_thread_id: m.message_thread_id });
     }
   }
+}
+
+const getState = (env, userId) => env.DB.prepare('SELECT step, data FROM states WHERE user_id = ?').bind(userId).first();
+
+// Спрашивает ник. pending — сообщения, которые игрок успел написать до знакомства: отправим их после.
+// back — чем игрок был занят, чтобы вернуться к этому.
+const askNick = async (env, m, text, { pending = [], back = null, extra, buttons } = {}) => {
+  await setState(env, m.from.id, 'nick', JSON.stringify({ pending, back }));
+  return send(env, m.chat.id, text, buttons, extra);
+};
+
+async function onNickStep(env, m, state) {
+  const user = m.from;
+  const { pending, back } = JSON.parse(state.data);
+  // Остальные фото альбома, с которого игрок начал
+  if (m.media_group_id && m.media_group_id === pending.at(-1)?.media_group_id) {
+    return setState(env, user.id, 'nick', JSON.stringify({ pending: [...pending, m], back }));
+  }
+  const nick = await setNick(env, user.id, m.text);
+  if (back) await setState(env, user.id, back.step, back.data);
+  else await clearState(env, user.id);
+  await send(env, m.chat.id, pending.length || back
+    ? `👤 Ваш ник: ${nick}`
+    : `👤 Ваш ник: ${nick}\n\nТеперь просто напишите, что случилось, — можно со скриншотом. Ответ придёт сюда же.`, null, keyboard(env, user));
+  for (const message of pending) await onPrivateMessage(env, message);
 }
 
 async function onMessage(env, m) {
@@ -91,6 +117,17 @@ async function onPrivateMessage(env, m, command) {
   }
 
   const button = Object.keys(KEY).find((k) => KEY[k] === m.text) ?? COMMANDS[command];
+  const state = await getState(env, user.id);
+  // Пока игрок не представился, его первое сообщение ждёт ника: не теряем его
+  const waiting = state?.step === 'nick' && JSON.parse(state.data).pending.length > 0;
+  if (waiting && (button === 'new' || button === 'nick' || command === 'start')) return send(env, chatId, 'Напишите свой ник в игре, например Ivan_Petrov.');
+
+  if (button === 'nick') {
+    const nick = await getNick(env, user.id);
+    return askNick(env, m, nick ? `Ваш ник: ${nick}\n\nЧтобы сменить, отправьте новый.` : 'Какой у вас ник в игре? Например: Ivan_Petrov', {
+      back: state?.step === 'ticket' ? state : null, buttons: nick ? cancel : undefined,
+    });
+  }
   if (button === 'new') {
     await setState(env, user.id, 'new');
     return send(env, chatId, 'Опишите новую проблему одним сообщением. Можно сразу приложить скриншот или видео.', cancel);
@@ -103,16 +140,25 @@ async function onPrivateMessage(env, m, command) {
   }
   if (command) {
     await clearState(env, user.id);
+    const nick = await getNick(env, user.id);
+    if (!nick && !admin) {
+      return askNick(env, m, 'Привет! Это поддержка Kipyatilnik RP.\n\nДавайте познакомимся: какой у вас ник в игре? Например: Ivan_Petrov', { extra: keyboard(env, user) });
+    }
     const you = admin ? `\n\nИгроки видят вас как «${adminName(user)}».` : '';
-    return send(env, chatId, `Привет! Это поддержка Kipyatilnik RP.\n\nПросто напишите, что случилось, — одним сообщением, можно со скриншотом. Ответ придёт сюда же.${you}`, null, keyboard(env, user));
+    return send(env, chatId, `Привет${nick ? `, ${nick}` : ''}! Это поддержка Kipyatilnik RP.\n\nПросто напишите, что случилось, — одним сообщением, можно со скриншотом. Ответ придёт сюда же.${you}`, null, keyboard(env, user));
   }
 
   const text = textOf(m);
   const attachment = attachmentOf(m);
-  const state = await env.DB.prepare('SELECT step, data FROM states WHERE user_id = ?').bind(user.id).first();
   if (admin && await onAdminStep(env, m, state, text, attachment)) return;
 
+  if (state?.step === 'nick') return onNickStep(env, m, state);
+
   if (!text.trim() && !attachment) throw new UserError('Отправьте текст, фото, видео или файл.');
+
+  if (!await getNick(env, user.id)) {
+    return askNick(env, m, 'Сообщение получил. Осталось представиться: какой у вас ник в игре? Например: Ivan_Petrov', { pending: [m], back: state });
+  }
 
   const tickets = (await listTickets(env, user.id)).filter(isOpen);
   const reply = await replyOf(env, m);
@@ -287,15 +333,16 @@ async function staffCard(env, id, isPrivate) {
 async function threadText(env, ticket, forStaff) {
   const who = (x) => {
     if (x.staff) return `🛠 ${x.author ?? 'Поддержка'}`;
-    return `👤 ${forStaff ? ticket.user_name : 'Вы'}`;
+    return `👤 ${forStaff ? ticket.nick ?? ticket.user_name : 'Вы'}`;
   };
   const history = (await getMessages(env, ticket.id)).slice(-10)
     .map((x) => `${who(x)}:\n${[x.file && '📎 Вложение', x.text].filter(Boolean).join('\n')}`).join('\n\n');
   // Длинную переписку обрезаем с начала: важнее последние сообщения
   const tail = history.length > 3600 ? `…${history.slice(-3600)}` : history;
-  return `Тикет #${ticket.id} · ${STATUS[ticket.status]}\n«${ticket.subject}»\n\n${tail}`;
+  const telegram = forStaff ? `\nTelegram: ${ticket.user_name}` : '';
+  return `Тикет #${ticket.id} · ${STATUS[ticket.status]}\n${titleOf(ticket)}${telegram}\n\n${tail}`;
 }
 
 const rows = (tickets, action) => tickets.map((t) => [
-  { text: `${STATUS[t.status].split(' ')[0]} #${t.id} ${t.subject}`.slice(0, 60), callback_data: `${action}:${t.id}` },
+  { text: `${STATUS[t.status].split(' ')[0]} #${t.id} ${titleOf(t)}`.slice(0, 60), callback_data: `${action}:${t.id}` },
 ]);

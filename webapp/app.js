@@ -8,6 +8,7 @@ let timer;
 let toastTimer;
 let goBack = home;
 let admin = false;
+let nick = null;
 let showAll = true; // админ: тикеты всех игроков или только свои
 
 // Тексты игроков попадают на страницу только через textContent
@@ -94,8 +95,12 @@ async function home() {
   hero.append(
     el('h1', { textContent: 'Kipyatilnik RP' }),
     el('p', { className: 'muted', textContent: 'Проблема в игре? Создайте тикет, и поддержка ответит здесь и в чате с ботом.' }),
-    el('button', { className: 'primary', textContent: 'Создать тикет', onclick: createScreen }),
+    el('button', { className: 'primary', textContent: 'Создать тикет', onclick: () => (nick || !app?.initData || !window.API_URL ? createScreen() : nickScreen(createScreen)) }),
   );
+  if (app?.initData && window.API_URL) {
+    hero.append(el('button', { className: 'nick', onclick: () => nickScreen(home) },
+      el('span', { textContent: nick ? `Ваш ник: ${nick}` : 'Вы ещё не представились' }), el('u', { textContent: nick ? 'Сменить' : 'Указать ник' })));
+  }
   const list = el('div', {}, el('p', { className: 'muted', textContent: 'Загружаем…' }));
   const all = admin && showAll;
   const mode = (label, value) => {
@@ -112,7 +117,7 @@ async function home() {
     if (current !== screen) return;
     list.replaceChildren(...(tickets.length ? tickets.map((t) =>
       el('button', { className: 'ticket', onclick: () => ticketScreen(t.id, null, all) },
-        el('b', { textContent: t.subject }),
+        el('b', { textContent: titleOf(t) }),
         el('span', { className: `status ${t.status}`, textContent: STATUS[t.status] }),
         el('small', { textContent: `#${t.id} · ${date(t.updated_at)}${all ? ` · ${t.user_name}` : ''}` })))
       : [el('p', { className: 'muted', textContent: all ? 'Игроки пока не создавали тикетов.' : 'Пока пусто. Созданные тикеты появятся здесь.' })]));
@@ -121,9 +126,31 @@ async function home() {
   }
 }
 
+const titleOf = (t) => (t.nick ? `${t.nick} | ${t.subject}` : t.subject);
+
+// next — куда вернуться после сохранения
+function nickScreen(next) {
+  const input = el('input', { minLength: 2, maxLength: 32, required: true, value: nick ?? '', placeholder: 'Ivan_Petrov', autocomplete: 'off', spellcheck: false });
+  const submit = el('button', { className: 'primary', textContent: 'Сохранить' });
+  const form = el('form', {}, el('label', {}, 'Ник в игре', input),
+    el('p', { className: 'muted', textContent: 'Поддержка видит его в ваших тикетах. Сменить можно в любой момент.' }), submit);
+  const current = open('home', home, backLink() ?? '', el('h1', { textContent: nick ? 'Сменить ник' : 'Как вас зовут в игре?' }), form);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    submit.disabled = true;
+    try {
+      ({ nick } = await api('/nick', { nick: input.value }));
+      if (current === screen) next();
+    } catch (err) {
+      toast(err.message);
+    }
+    submit.disabled = false;
+  };
+}
+
 function createScreen() {
   const subject = el('input', { maxLength: 100, required: true, placeholder: 'Например: пропал инвентарь' });
-  const text = el('textarea', { maxLength: 2000, required: true, rows: 7, placeholder: 'Что случилось, когда и какой у вас ник' });
+  const text = el('textarea', { maxLength: 2000, required: true, rows: 7, placeholder: 'Что случилось и когда' });
   const submit = el('button', { className: 'primary', textContent: 'Создать тикет' });
   const form = el('form', {}, el('label', {}, 'Тема', subject), el('label', {}, 'Описание', text), submit);
   form.onsubmit = async (e) => {
@@ -168,12 +195,13 @@ async function ticketScreen(id, ready, asStaff = false) {
   const close = el('button', { className: 'plain', textContent: 'Закрыть тикет', hidden: true });
   const current = open('home', home, backLink() ?? '', el('div', { className: 'head' }, title, status), player, thread, form, close);
   let shown = '';
+  let playerNick = '';
   let reply = null; // { id, quote } — на что отвечаем
   const messages = new Map();
 
   const who = (m) => {
     if (m.staff) return m.author || 'Поддержка';
-    return asStaff ? 'Игрок' : 'Вы';
+    return asStaff ? playerNick || 'Игрок' : 'Вы';
   };
   const setReply = (next) => {
     reply = next;
@@ -215,10 +243,11 @@ async function ticketScreen(id, ready, asStaff = false) {
     if (key === shown) return;
     const more = shown !== '';
     shown = key;
-    title.textContent = `#${t.id} ${t.subject}`;
+    title.textContent = titleOf(t);
     status.className = `status ${t.status}`;
-    status.textContent = STATUS[t.status];
-    if (asStaff) player.textContent = `Игрок: ${t.user_name} · id ${t.user_id}`;
+    status.textContent = `#${t.id} · ${STATUS[t.status]}`;
+    playerNick = t.nick;
+    if (asStaff) player.textContent = `Telegram: ${t.user_name} · id ${t.user_id}`;
     // Добавляем только новые сообщения, чтобы не перезагружать вложения и не прерывать видео
     if (!more) thread.replaceChildren();
     thread.append(...t.messages.slice(thread.children.length).map(bubble));
@@ -313,7 +342,7 @@ document.getElementById('tabs').onclick = (e) => {
 async function start() {
   const current = screen;
   if (app?.initData && window.API_URL) {
-    try { ({ admin } = await api('/me')); } catch { /* ошибку покажет сам экран */ }
+    try { ({ admin, nick } = await api('/me')); } catch { /* ошибку покажет сам экран */ }
   }
   if (current === screen) home(); // пока ждали, могли открыть другую вкладку
 }

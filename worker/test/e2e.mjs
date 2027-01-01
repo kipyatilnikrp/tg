@@ -78,10 +78,21 @@ try {
   // Первое же сообщение создаёт тикет, без дополнительных шагов
   await say(1, '/start');
   assert.ok(last(1).reply_markup.keyboard.flat().every((b) => !/игроков/.test(b.text)));
+  // Знакомство: без ника тикет не создать, негодный ник не принимается
+  assert.match(last(1).text, /ник/);
+  assert.equal((await api(one, '/tickets', { subject: 'x', text: 'x' })).status, 409);
+  for (const bad of ['x', '!!!', '__', 'a'.repeat(33)]) {
+    await say(1, bad);
+    assert.match(last(1).text, /от 2 до 32/);
+  }
+  await say(1, 'Ivan_Petrov');
+  assert.match(last(1).text, /Ivan_Petrov/);
+  assert.deepEqual((await api(one, '/me')).data, { admin: false, nick: 'Ivan_Petrov' });
+
   await say(1, 'Пропал дом\nВчера вечером');
   assert.match(last(1).text, /создан/);
   const notice = last(STAFF);
-  assert.match(notice.text, /Пропал дом[\s\S]*Вчера вечером/);
+  assert.match(notice.text, /Ivan_Petrov \| Пропал дом[\s\S]*Вчера вечером/);
   let list = (await api(one, '/tickets')).data;
   assert.deepEqual(list.map((t) => t.subject), ['Пропал дом']);
   const { id } = list[0];
@@ -219,7 +230,13 @@ try {
   forum = true;
   await staffSay('/id', {}, group);
   assert.match(last(NEW).text, /Темы включены/);
+  // Написал до знакомства: сообщение не теряется
   await say(3, 'Застрял в текстурах');
+  assert.match(last(3).text, /какой у вас ник/);
+  assert.equal((await api(initData(3), '/tickets')).data.length, 0);
+  await say(3, '➕ Новый тикет');
+  await say(3, 'Petya');
+  assert.equal(calls.findLast((c) => c.method === 'createForumTopic').name.replace(/\d+$/, ''), 'Petya | Застрял в текстурах #');
   const topic = last(NEW).message_thread_id;
   assert.ok(topic);
   assert.equal(last(NEW).text, '👤 Застрял в текстурах');
@@ -269,6 +286,15 @@ try {
   // Анонимный админ группы
   await hook({ message: { message_id: ++nextId, chat: group, from: { id: 1087968824, is_bot: true, first_name: 'Group' }, sender_chat: group, text: 'Анонимно', ...inTopic(topic) } });
   assert.match(last(3).text, /^🛠 Поддержка · тикет[\s\S]*Анонимно/);
+
+  // Смена ника: в чате и в приложении, тема переименовывается, переписка не сбивается
+  await say(3, '👤 Мой ник');
+  await say(3, 'Vasya');
+  assert.match(calls.findLast((c) => c.method === 'editForumTopic').name, /^Vasya \| /);
+  assert.match(last(NEW).text, /Petya → Vasya/);
+  assert.equal((await api(three, '/nick', { nick: '<b>' })).status, 400);
+  assert.equal((await api(three, '/nick', { nick: ' Oleg ' })).data.nick, 'Oleg');
+  assert.equal((await api(boss, '/admin/tickets')).data.find((t) => t.id === tid).nick, 'Oleg');
 
   // Закрытие и открытие темы вручную меняют тикет
   await staffSay(undefined, { ...inTopic(topic), forum_topic_closed: {} }, group);
