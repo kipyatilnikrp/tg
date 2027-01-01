@@ -170,7 +170,7 @@ const setStatus = (env, id, status) =>
 export async function staffReply(env, user, id, text, attachment, { origin, reply } = {}) {
   const ticket = await anyTicket(env, id);
   text = clean(text, LIMITS.text, 'Ответ', Boolean(attachment));
-  const author = await adminName(env, user);
+  const author = adminName(user);
   const resolved = await resolveReply(env, id, reply);
   const msgId = await addMessage(env, id, text, attachment, 'answered', { author, origin, reply: resolved });
   await setCurrent(env, ticket.user_id, id);
@@ -191,7 +191,7 @@ export async function staffClose(env, user, id) {
   if (ticket.status === 'closed') return false;
   await setStatus(env, id, 'closed');
   await send(env, ticket.user_id, `⚪ Поддержка закрыла тикет #${id} «${ticket.subject}».\nЕсли проблема осталась, откройте его снова.`, reopenButton(id));
-  await staffNote(env, ticket, `⚪ ${await adminName(env, user)}: тикет закрыт`);
+  await staffNote(env, ticket, `⚪ ${adminName(user)}: тикет закрыт`);
   await setTopicOpen(env, ticket, false);
   return true;
 }

@@ -11,11 +11,7 @@ CREATE TABLE copies (
 );
 CREATE INDEX copies_msg ON copies(msg_id, chat_id);
 
--- Постоянный номер каждого сотрудника: «Админ 1», «Админ 2»
-CREATE TABLE admin_numbers (
-  number INTEGER PRIMARY KEY,
-  user_id INTEGER NOT NULL UNIQUE
-);
-
--- Раньше сюда записывались имена и юзернеймы
-UPDATE messages SET author = 'Поддержка' WHERE author IS NOT NULL;
+-- Подпись сотрудника: «Поддержка | Имя». Раньше сюда попадал и юзернейм, убираем его
+UPDATE messages SET author = 'Поддержка | ' ||
+  CASE WHEN instr(author, ' @') > 0 THEN substr(author, 1, instr(author, ' @') - 1) ELSE author END
+WHERE author IS NOT NULL;

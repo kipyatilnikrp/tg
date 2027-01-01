@@ -103,7 +103,7 @@ async function onPrivateMessage(env, m, command) {
   }
   if (command) {
     await clearState(env, user.id);
-    const you = admin ? `\n\nИгроки видят вас как «${await adminName(env, user)}».` : '';
+    const you = admin ? `\n\nИгроки видят вас как «${adminName(user)}».` : '';
     return send(env, chatId, `Привет! Это поддержка Kipyatilnik RP.\n\nПросто напишите, что случилось, — одним сообщением, можно со скриншотом. Ответ придёт сюда же.${you}`, null, keyboard(env, user));
   }
 

@@ -93,7 +93,7 @@ try {
 
   // Ответ поддержки через reply, заметка игроку не уходит
   await staffSay('Вернули', { reply_to_message: { message_id: notice.message_id } });
-  assert.match(last(1).text, /Админ 1[\s\S]*Вернули/);
+  assert.match(last(1).text, /^🛠 Поддержка \| Админ · тикет[\s\S]*Вернули/);
   const answerId = last(1).message_id;
   await staffSay('//между нами', { reply_to_message: { message_id: notice.message_id } });
   let ticket = (await api(one, `/tickets/${id}`)).data;
@@ -141,13 +141,13 @@ try {
   }
   assert.equal((await api(boss, '/admin/tickets')).data.length, 1);
 
-  // Ответ админа из приложения: игроку в чат и в группу, вместо имени — номер
+  // Ответ админа из приложения: игроку в чат и в группу, с именем, но без юзернейма
   const byApp = (await api(boss, `/admin/tickets/${id}/messages`, { text: 'Из приложения' })).data;
-  assert.equal(byApp.messages.at(-1).author, 'Админ 2');
-  assert.ok(!calls.some((c) => /bOSS|Админ[^ ]|Админ @/i.test(words(c) ?? '')));
+  assert.equal(byApp.messages.at(-1).author, 'Поддержка | Игрок');
+  assert.ok(!calls.some((c) => /@?boss/i.test(words(c) ?? '')));
   assert.match(last(1).text, /Из приложения/);
   assert.match(last(STAFF).text, /Из приложения/);
-  assert.equal((await api(one, `/tickets/${id}`)).data.messages.at(-1).author, 'Админ 2');
+  assert.equal((await api(one, `/tickets/${id}`)).data.messages.at(-1).author, 'Поддержка | Игрок');
 
   // Уведомление админу в личку и ответ на него
   await api(one, `/tickets/${id}/messages`, { text: 'Ещё вопрос' });
@@ -268,7 +268,7 @@ try {
 
   // Анонимный админ группы
   await hook({ message: { message_id: ++nextId, chat: group, from: { id: 1087968824, is_bot: true, first_name: 'Group' }, sender_chat: group, text: 'Анонимно', ...inTopic(topic) } });
-  assert.match(last(3).text, /Анонимно/);
+  assert.match(last(3).text, /^🛠 Поддержка · тикет[\s\S]*Анонимно/);
 
   // Закрытие и открытие темы вручную меняют тикет
   await staffSay(undefined, { ...inTopic(topic), forum_topic_closed: {} }, group);

@@ -13,13 +13,10 @@ export async function adminChats(env) {
   return results.filter((u) => isAdmin(env, u)).map((u) => u.id);
 }
 
-// Номер выдаётся при первом действии и больше не меняется
-export async function adminName(env, user) {
-  await env.DB.prepare(
-    `INSERT INTO admin_numbers (number, user_id)
-     SELECT COALESCE((SELECT MAX(number) FROM admin_numbers), 0) + 1, ?1
-     WHERE NOT EXISTS (SELECT 1 FROM admin_numbers WHERE user_id = ?1)`,
-  ).bind(user.id).run();
-  const row = await env.DB.prepare('SELECT number FROM admin_numbers WHERE user_id = ?').bind(user.id).first();
-  return `Админ ${row.number}`;
+const ANONYMOUS = 1087968824; // от этого ID Telegram присылает сообщения анонимных админов группы
+
+// Подпись, которую видит игрок: имя из профиля, без юзернейма
+export function adminName(user) {
+  const name = [user.first_name, user.last_name].filter(Boolean).join(' ').trim();
+  return name && user.id !== ANONYMOUS ? `Поддержка | ${name}` : 'Поддержка';
 }
