@@ -15,6 +15,7 @@ const state = mkdtempSync(join(tmpdir(), 'tg-bot-'));
 const calls = [];
 let nextId = 1000;
 let forum = false; // включены ли темы в группе
+let groupDown = false; // бота убрали из группы
 const deleted = new Set(); // удалённые темы
 
 const telegram = createServer(async (req, res) => {
@@ -27,6 +28,7 @@ const telegram = createServer(async (req, res) => {
   if (call.reply_parameters?.quote === 'жирный') return res.end(JSON.stringify({ ok: false, description: 'Bad Request: QUOTE_TEXT_INVALID' }));
   const refuse = (description) => res.end(JSON.stringify({ ok: false, description }));
   if (call.method === 'createForumTopic' && !forum) return refuse('Bad Request: the chat is not a forum');
+  if (groupDown && call.chat_id < 0) return refuse('Forbidden: bot was kicked from the supergroup chat');
   if (deleted.has(call.message_thread_id)) return refuse('Bad Request: message thread not found');
   res.setHeader('content-type', 'application/json');
   res.end(JSON.stringify({ ok: true, result: { message_id: call.message_id, file_path: 'photos/1.jpg', message_thread_id: call.message_id, is_forum: forum, can_manage_topics: forum } }));
@@ -320,6 +322,21 @@ try {
   assert.notEqual(last(NEW).message_thread_id, topic);
   assert.equal(last(NEW).text, '👤 Опять');
 
+  // В личку админам при включённых темах не дублируется, а если группа недоступна — приходит
+  const toAdmin = () => calls.filter((c) => c.chat_id === 77).length;
+  let quietFrom = toAdmin();
+  await say(3, 'Только в тему');
+  await say(3, undefined, { photo: [{ file_id: 'd' }], caption: 'И фото' });
+  assert.equal(toAdmin(), quietFrom);
+  groupDown = true;
+  await say(3, 'Группа пропала');
+  groupDown = false;
+  assert.match(last(77).text, /Группа пропала/);
+  quietFrom = toAdmin();
+  await say(3, 'Группа вернулась');
+  assert.match(last(NEW).text, /Группа вернулась/);
+  assert.equal(toAdmin(), quietFrom);
+
   // Юзернейм игрока: виден админу, обновляется сам, другим игрокам не отдаётся
   const seen = async () => (await api(boss, `/admin/tickets/${tid}`)).data.username;
   await api(initData(3, undefined, 'oleg_tg'), '/me');
@@ -340,9 +357,9 @@ try {
   const nasty = "'); DROP TABLE messages;-- <script>alert(1)</script> {id} {author} ${1+1}";
   const evil = (await api(four, '/tickets', { subject: nasty, text: nasty })).data;
   assert.deepEqual([evil.subject, evil.messages[0].text], [nasty, nasty]);
-  assert.ok(last(77).text.includes(nasty));
-  assert.equal(last(77).parse_mode, undefined);
-  assert.equal(last(77).link_preview_options.is_disabled, true);
+  assert.ok(last(NEW).text.includes(nasty));
+  assert.equal(last(NEW).parse_mode, undefined);
+  assert.equal(last(NEW).link_preview_options.is_disabled, true);
   await say(4, "' OR 1=1 --");
   assert.equal((await api(four, '/tickets')).data.length, 1);
 

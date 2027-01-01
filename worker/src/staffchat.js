@@ -67,9 +67,10 @@ async function openTopic(env, ticket) {
   return id;
 }
 
-// Тексты — функции от строки с цитатой, см. deliver. topicText — короткий вариант для темы (там и так ясно, чей это тикет), plainText — для общей ленты
+// Тексты — функции от строки с цитатой, см. deliver. topicText — короткий вариант для темы (там и так ясно, чей это тикет), plainText — для общей ленты.
+// Возвращает, попало ли сообщение в тему тикета
 export async function toStaffChat(env, ticket, { topicText, plainText, attachment, buttons, reply, msgId, create = true }) {
-  if (!env.STAFF_CHAT_ID) return;
+  if (!env.STAFF_CHAT_ID) return false;
   const target = await replyFor(env, env.STAFF_CHAT_ID, reply);
   const post = (thread) => deliver(env, env.STAFF_CHAT_ID, thread ? topicText : plainText, attachment, thread ? null : buttons, thread && { message_thread_id: thread }, target);
   let thread = topicOf(env, ticket) ?? (create ? await openTopic(env, ticket) : null);
@@ -81,6 +82,7 @@ export async function toStaffChat(env, ticket, { topicText, plainText, attachmen
   }
   await link(env, 'staff_messages', env.STAFF_CHAT_ID, sent.ids, ticket.id);
   if (msgId) await saveCopies(env, env.STAFF_CHAT_ID, sent.ids, msgId);
+  return Boolean(thread && sent.ok);
 }
 
 export async function setTopicOpen(env, ticket, open) {

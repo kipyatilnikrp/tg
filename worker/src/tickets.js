@@ -104,22 +104,21 @@ async function notifyStaff(env, ticket, isNew, text, attachment, msgId, reply) {
   const isSubject = isNew && text === ticket.subject;
   const full = (mark) => `${head}\n\n${mark}${isSubject ? '' : text}`.trim();
   const plain = (mark) => `${full(mark)}\n\n${tx('noticeHint')}`;
-  const admins = await adminChats(env);
-  await Promise.all([
-    toStaffChat(env, ticket, {
-      topicText: (mark) => tx('topicPlayer', { text: `${mark}${text}` }).trim(),
-      plainText: plain,
-      attachment,
-      reply,
-      msgId,
-      buttons: [[{ text: tx('btnHistory'), callback_data: `sview:${ticket.id}` }, { text: tx('btnClose'), callback_data: `sclose:${ticket.id}` }]],
-    }),
-    ...admins.map(async (chatId) => {
-      const sent = await deliver(env, chatId, full, attachment, staffButtons(ticket), null, await replyFor(env, chatId, reply));
-      await saveCopies(env, chatId, sent.ids, msgId);
-      await link(env, 'staff_messages', chatId, sent.ids, ticket.id);
-    }),
-  ]);
+  const inTopic = await toStaffChat(env, ticket, {
+    topicText: (mark) => tx('topicPlayer', { text: `${mark}${text}` }).trim(),
+    plainText: plain,
+    attachment,
+    reply,
+    msgId,
+    buttons: [[{ text: tx('btnHistory'), callback_data: `sview:${ticket.id}` }, { text: tx('btnClose'), callback_data: `sclose:${ticket.id}` }]],
+  });
+  // В личку админам пишем, только если тем нет или группа недоступна: иначе каждое сообщение приходило бы дважды
+  if (inTopic) return;
+  await Promise.all((await adminChats(env)).map(async (chatId) => {
+    const sent = await deliver(env, chatId, full, attachment, staffButtons(ticket), null, await replyFor(env, chatId, reply));
+    await saveCopies(env, chatId, sent.ids, msgId);
+    await link(env, 'staff_messages', chatId, sent.ids, ticket.id);
+  }));
 }
 
 export async function createTicket(env, user, subject, text, attachment, origin) {
