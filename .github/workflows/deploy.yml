@@ -46,11 +46,14 @@ jobs:
         run: |
           set -euo pipefail
           npm ci
-          npx wrangler d1 info tg-tickets --json > /tmp/db.json 2>/dev/null || {
+          # Ищем в аккаунте по имени: "d1 info" взял бы id-заглушку из wrangler.toml
+          db_id() { npx wrangler d1 list --json | jq -r '.[] | select(.name == "tg-tickets") | .uuid'; }
+          DB_ID=$(db_id)
+          if [ -z "$DB_ID" ]; then
             npx wrangler d1 create tg-tickets
-            npx wrangler d1 info tg-tickets --json > /tmp/db.json
-          }
-          DB_ID=$(jq -er .uuid /tmp/db.json)
+            DB_ID=$(db_id)
+          fi
+          [ -n "$DB_ID" ] || { echo "::error::База tg-tickets не найдена"; exit 1; }
           sed -i "s/00000000-0000-0000-0000-000000000000/$DB_ID/" wrangler.toml
           npx wrangler d1 migrations apply DB --remote
           npx wrangler deploy --var "WEBAPP_URL:$WEBAPP_URL" --var "STAFF_CHAT_ID:$STAFF_CHAT_ID" | tee /tmp/deploy.log
