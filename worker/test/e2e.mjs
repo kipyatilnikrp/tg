@@ -13,15 +13,21 @@ const PORT = 8799;
 const state = mkdtempSync(join(tmpdir(), 'tg-bot-'));
 const calls = [];
 let nextId = 1000;
+let forum = false; // включены ли темы в группе
+const deleted = new Set(); // удалённые темы
 
 const telegram = createServer(async (req, res) => {
   if (req.url.startsWith('/file/')) return res.end('0123456789');
   let raw = '';
   for await (const chunk of req) raw += chunk;
-  const call = { method: req.url.split('/').pop(), ...JSON.parse(raw), message_id: ++nextId };
+  const body = JSON.parse(raw);
+  const call = { method: req.url.split('/').pop(), ...body, target: body.message_id, message_id: ++nextId };
   calls.push(call);
+  const refuse = (description) => res.end(JSON.stringify({ ok: false, description }));
+  if (call.method === 'createForumTopic' && !forum) return refuse('Bad Request: the chat is not a forum');
+  if (deleted.has(call.message_thread_id)) return refuse('Bad Request: message thread not found');
   res.setHeader('content-type', 'application/json');
-  res.end(JSON.stringify({ ok: true, result: { message_id: call.message_id, file_path: 'photos/1.jpg' } }));
+  res.end(JSON.stringify({ ok: true, result: { message_id: call.message_id, file_path: 'photos/1.jpg', message_thread_id: call.message_id, is_forum: forum, can_manage_topics: forum } }));
 });
 await new Promise((r) => telegram.listen(8798, '127.0.0.1', r));
 
@@ -50,7 +56,12 @@ const api = async (auth, path, body) => {
 };
 const say = (id, text, extra = {}) => hook({ message: { message_id: ++nextId, chat: { id, type: 'private' }, from: { id, first_name: 'Игрок' }, text, ...extra } });
 const press = (id, data, chat = { id, type: 'private' }) => hook({ callback_query: { id: 'q', from: { id, first_name: 'Игрок' }, data, message: { message_id: 1, chat } } });
-const last = (chat) => calls.filter((c) => String(c.chat_id) === String(chat)).at(-1);
+const SHOWN = ['sendMessage', 'copyMessage', 'editMessageText'];
+const last = (chat) => calls.filter((c) => String(c.chat_id) === String(chat) && SHOWN.includes(c.method)).at(-1);
+const words = (c) => c.text ?? c.caption;
+const staffChat = { id: STAFF, type: 'supergroup' };
+const staffSay = (text, extra = {}, chat = staffChat) => hook({ message: { message_id: ++nextId, chat, from: { id: 99, first_name: 'Админ' }, text, ...extra } });
+const inTopic = (id) => ({ message_thread_id: id, is_topic_message: true });
 
 try {
   for (let i = 0; ; i++) {
@@ -63,32 +74,37 @@ try {
   assert.equal((await api(`${one}0`, '/tickets')).status, 401);
   assert.equal((await api(initData(1, 1000), '/tickets')).status, 401);
 
-  // Тикет из чата виден в мини-аппе
+  // Первое же сообщение создаёт тикет, без дополнительных шагов
   await say(1, '/start');
-  assert.ok(last(1).reply_markup.inline_keyboard[0][0].web_app.url);
-  await press(1, 'new');
-  await say(1, 'Пропал дом');
-  await say(1, 'Вчера вечером');
+  assert.ok(last(1).reply_markup.keyboard.flat().every((b) => !/игроков/.test(b.text)));
+  await say(1, 'Пропал дом\nВчера вечером');
+  assert.match(last(1).text, /создан/);
   const notice = last(STAFF);
   assert.match(notice.text, /Пропал дом[\s\S]*Вчера вечером/);
   let list = (await api(one, '/tickets')).data;
-  assert.equal(list.length, 1);
+  assert.deepEqual(list.map((t) => t.subject), ['Пропал дом']);
   const { id } = list[0];
 
-  // Ответ поддержки приходит игроку в чат и в мини-апп
-  const staffChat = { id: STAFF, type: 'supergroup' };
-  await hook({ message: { message_id: 5, chat: staffChat, from: { id: 99, first_name: 'Админ' }, text: 'Вернули', reply_to_message: { message_id: notice.message_id } } });
-  assert.ok(calls.some((c) => c.chat_id === 1 && /Вернули/.test(c.text)));
+  // Следующие сообщения идут туда же, бот отвечает реакцией
+  await say(1, 'Ник Ivan');
+  assert.equal(calls.at(-1).method, 'setMessageReaction');
+  assert.equal((await api(one, '/tickets')).data.length, 1);
+
+  // Ответ поддержки через reply, заметка игроку не уходит
+  await staffSay('Вернули', { reply_to_message: { message_id: notice.message_id } });
+  assert.match(last(1).text, /Поддержка[\s\S]*Вернули/);
+  const answerId = last(1).message_id;
+  await staffSay('//между нами', { reply_to_message: { message_id: notice.message_id } });
   let ticket = (await api(one, `/tickets/${id}`)).data;
   assert.equal(ticket.status, 'answered');
-  assert.deepEqual(ticket.messages.map((m) => m.staff), [0, 1]);
+  assert.deepEqual(ticket.messages.map((m) => m.staff), [0, 0, 1]);
 
-  // Ответ из мини-аппа и из чата, включая скриншот
+  // Ответ из мини-аппа и скриншот из чата одним сообщением с подписью
   assert.equal((await api(one, `/tickets/${id}/messages`, { text: 'Спасибо' })).data.status, 'open');
   assert.match(last(STAFF).text, /Спасибо/);
-  await press(1, `reply:${id}`);
   await say(1, undefined, { photo: [{ file_id: 's' }, { file_id: 'big', file_size: 10 }], caption: 'скрин' });
   assert.equal(last(STAFF).method, 'copyMessage');
+  assert.match(last(STAFF).caption, /скрин/);
 
   // Вложение открывается по подписанной ссылке
   const shot = (await api(one, `/tickets/${id}`)).data.messages.at(-1);
@@ -101,7 +117,6 @@ try {
   assert.deepEqual([part.status, await part.text()], [206, '234']);
   assert.equal((await fetch(shot.file.url.replace(/s=./, 's=z'))).status, 403);
   assert.equal((await fetch(shot.file.url.replace(/messages\/\d+/, 'messages/1'))).status, 403);
-  await press(1, `reply:${id}`);
   await say(1, undefined, { document: { file_id: 'd', file_name: 'x.html', mime_type: 'text/html' } });
   const doc = (await api(one, `/tickets/${id}`)).data.messages.at(-1).file;
   const html = await fetch(doc.url);
@@ -111,7 +126,6 @@ try {
 
   // Альбом целиком попадает в один тикет
   const before = (await api(one, `/tickets/${id}`)).data.messages.length;
-  await press(1, `reply:${id}`);
   for (const file_id of ['a', 'b', 'c']) await say(1, undefined, { photo: [{ file_id }], media_group_id: 'g1' });
   assert.equal((await api(one, `/tickets/${id}`)).data.messages.length, before + 3);
 
@@ -146,9 +160,8 @@ try {
   await say(77, 'Обновление');
   await say(77, undefined, { photo: [{ file_id: 'n' }], caption: 'Текст' });
   await say(1, '/news');
-  await say(1, 'Взлом');
+  await say(1, '📰 Добавить новость');
   await press(1, 'news');
-  await say(1, 'Взлом');
   let feed = (await api('', '/news')).data;
   assert.deepEqual(feed.map((n) => [n.title, n.text, n.file.type]), [['Обновление', 'Текст', 'image']]);
   feed = (await api(boss, '/admin/news', { title: 'Вторая', text: 'Ещё' })).data;
@@ -161,15 +174,72 @@ try {
   // Чужой тикет недоступен ни там, ни там
   assert.equal((await api(initData(2), `/tickets/${id}`)).status, 404);
   assert.equal((await api(initData(2), `/tickets/${id}/close`, {})).status, 404);
-  await press(2, `view:${id}`);
+  for (const action of ['card', 'view', 'close', 'cardclose', 'reopen']) {
+    await press(2, `${action}:${id}`);
+    assert.equal(last(2).text, 'Тикет не найден');
+  }
+  for (const action of ['sclose', 'scardclose', 'scard', 'sview', 'sreply']) await press(2, `${action}:${id}`);
+  await press(2, 'slist');
   assert.equal(last(2).text, 'Тикет не найден');
-  await press(2, `sclose:${id}`);
   assert.equal((await api(one, `/tickets/${id}`)).data.status, 'open');
 
-  // Закрытие
+  // Меню меняет сообщение на месте
+  await say(1, '🎫 Мои тикеты');
+  await press(1, `card:${id}`);
+  assert.equal(last(1).method, 'editMessageText');
+  assert.match(last(1).text, /Пропал дом/);
+
+  // Второй тикет: бот говорит, куда попало сообщение, а reply выбирает тикет
+  await say(1, '➕ Новый тикет');
+  await say(1, 'Не заходит в игру');
+  list = (await api(one, '/tickets')).data;
+  assert.equal(list.length, 2);
+  const second = list.find((t) => t.id !== id).id;
+  await say(1, 'Ошибка 5');
+  assert.match(last(1).text, new RegExp(`#${second} `));
+  await say(1, 'Про дом', { reply_to_message: { message_id: answerId } });
+  assert.match(last(1).text, new RegExp(`#${id} `));
+  await press(1, `close:${second}`);
+  assert.equal((await api(one, `/tickets/${second}`)).data.status, 'closed');
+
+  // Закрытие поддержкой, игрок открывает снова; в закрытый из приложения писать нельзя
   await press(99, `sclose:${id}`, staffChat);
   assert.equal((await api(one, `/tickets/${id}`)).data.status, 'closed');
   assert.equal((await api(one, `/tickets/${id}/messages`, { text: 'ещё' })).status, 409);
+  await press(1, `reopen:${id}`);
+  assert.equal((await api(one, `/tickets/${id}`)).data.status, 'open');
+  await press(1, `close:${id}`);
+
+  // Темы: включаем, группа получает новый ID
+  const NEW = -100777;
+  const group = { id: NEW, type: 'supergroup', is_forum: true };
+  await hook({ message: { message_id: 1, chat: staffChat, from: { id: 99, first_name: 'Админ' }, migrate_to_chat_id: NEW } });
+  forum = true;
+  await staffSay('/id', {}, group);
+  assert.match(last(NEW).text, /Темы включены/);
+  await say(3, 'Застрял в текстурах');
+  const topic = last(NEW).message_thread_id;
+  assert.ok(topic);
+  assert.equal(last(NEW).text, '👤 Застрял в текстурах');
+  const three = initData(3);
+  const tid = (await api(three, '/tickets')).data[0].id;
+  await staffSay('Телепортировали', inTopic(topic), group);
+  assert.match(last(3).text, /Телепортировали/);
+  await staffSay('//читер?', inTopic(topic), group);
+  await staffSay('болтовня в общей теме', {}, group);
+  assert.deepEqual((await api(three, `/tickets/${tid}`)).data.messages.map((m) => m.text), ['Застрял в текстурах', 'Телепортировали']);
+
+  // Закрытие и открытие темы вручную меняют тикет
+  await staffSay(undefined, { ...inTopic(topic), forum_topic_closed: {} }, group);
+  assert.equal((await api(three, `/tickets/${tid}`)).data.status, 'closed');
+  await staffSay(undefined, { ...inTopic(topic), forum_topic_reopened: {} }, group);
+  assert.equal((await api(three, `/tickets/${tid}`)).data.status, 'open');
+
+  // Удалённая тема создаётся заново, сообщение не теряется
+  deleted.add(topic);
+  await say(3, 'Опять');
+  assert.notEqual(last(NEW).message_thread_id, topic);
+  assert.equal(last(NEW).text, '👤 Опять');
 
   // Проверка ввода и лимит
   assert.equal((await api(one, '/tickets', { subject: ' ', text: 'x' })).status, 400);

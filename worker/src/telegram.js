@@ -2,7 +2,7 @@ export const userName = (u) =>
   ([u.first_name, u.last_name].filter(Boolean).join(' ') || 'Игрок') + (u.username ? ` @${u.username}` : '');
 
 // Ошибка Telegram (например, игрок заблокировал бота) не должна ронять обработку
-export async function tg(env, method, body) {
+export async function call(env, method, body) {
   try {
     const res = await fetch(`${env.TG_API}/bot${env.BOT_TOKEN}/${method}`, {
       method: 'POST',
@@ -10,17 +10,51 @@ export async function tg(env, method, body) {
       body: JSON.stringify(body),
     });
     const data = await res.json();
-    if (data.ok) return data.result;
-    console.error(method, data.description);
+    if (!data.ok) console.error(method, data.description);
+    return data;
   } catch (e) {
     console.error(method, e.name);
+    return { ok: false, description: e.name };
   }
-  return null;
 }
 
-export const send = (env, chatId, text, buttons) =>
-  tg(env, 'sendMessage', {
-    chat_id: chatId,
-    text: text.length > 4096 ? `${text.slice(0, 4095)}…` : text,
-    ...(buttons && { reply_markup: { inline_keyboard: buttons } }),
+export const tg = async (env, method, body) => {
+  const data = await call(env, method, body);
+  return data.ok ? data.result : null;
+};
+
+const fit = (text) => (text.length > 4096 ? `${text.slice(0, 4095)}…` : text);
+const inline = (buttons) => buttons && { reply_markup: { inline_keyboard: buttons } };
+
+export const send = (env, chatId, text, buttons, extra) =>
+  tg(env, 'sendMessage', { chat_id: chatId, text: fit(text), ...inline(buttons), ...extra });
+
+// Меняет сообщение на месте, чтобы меню не засоряло чат
+export async function edit(env, message, text, buttons) {
+  const data = await call(env, 'editMessageText', {
+    chat_id: message.chat.id, message_id: message.message_id, text: fit(text), ...inline(buttons ?? []),
   });
+  if (!data.ok && !/not modified/i.test(data.description)) {
+    await send(env, message.chat.id, text, buttons, message.is_topic_message && { message_thread_id: message.message_thread_id });
+  }
+}
+
+// Текст и вложение одним сообщением, если подпись помещается
+export async function deliver(env, chatId, text, attachment, buttons, extra) {
+  const copy = (caption, markup) => call(env, 'copyMessage', {
+    chat_id: chatId, from_chat_id: attachment.source.chat.id, message_id: attachment.source.message_id, caption, ...markup, ...extra,
+  });
+  let results;
+  if (attachment && attachment.file.kind !== 'video_note' && text.length <= 1024) results = [await copy(text, inline(buttons))];
+  else {
+    results = [await call(env, 'sendMessage', { chat_id: chatId, text: fit(text), ...inline(buttons), ...extra })];
+    if (attachment && results[0].ok) results.push(await copy(''));
+  }
+  return { ok: results[0].ok, error: results[0].description ?? '', ids: results.filter((r) => r.ok).map((r) => r.result.message_id) };
+}
+
+// Отметка «принято» без лишнего сообщения; если реакции запрещены — короткий текст
+export async function ack(env, m, emoji = '👍') {
+  const done = await tg(env, 'setMessageReaction', { chat_id: m.chat.id, message_id: m.message_id, reaction: [{ type: 'emoji', emoji }] });
+  if (!done) await send(env, m.chat.id, '✅ Принято', null, m.is_topic_message && { message_thread_id: m.message_thread_id });
+}

@@ -3,6 +3,7 @@ import { safeEqual, verifyInitData, webhookSecret } from './auth.js';
 import { handleUpdate } from './bot.js';
 import { fileView, serveFile } from './files.js';
 import { addNews, deleteNews, listNews } from './news.js';
+import { withStaffChat } from './staffchat.js';
 import {
   UserError, anyTicket, createTicket, getMessages, getTicket, listAllTickets, listTickets,
   playerClose, playerReply, staffClose, staffReply,
@@ -16,7 +17,7 @@ export default {
     if (pathname === '/webhook' && request.method === 'POST') {
       const given = request.headers.get('x-telegram-bot-api-secret-token') ?? '';
       if (!env.BOT_TOKEN || !safeEqual(given, await webhookSecret(env.BOT_TOKEN))) return new Response('Forbidden', { status: 403 });
-      await handleUpdate(env, await request.json());
+      await handleUpdate(await withStaffChat(env), await request.json());
       return new Response('ok');
     }
 
@@ -31,7 +32,7 @@ export default {
       };
       if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
       try {
-        return Response.json(await api(request, env, url), { headers: cors });
+        return Response.json(await api(request, await withStaffChat(env), url), { headers: cors });
       } catch (e) {
         const known = e instanceof UserError;
         if (!known) console.error(e.stack);
